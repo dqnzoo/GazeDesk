@@ -1,0 +1,31 @@
+# Build outputs
+/target/
+/src-tauri/target/
+/dist/
+/dist-ssr/
+
+# Dependencies
+/node_modules/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Logs & temp
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Test / coverage artifacts
+/coverage/
+/playwright-report/
+/test-results/
+
+# Do NOT ignore Cargo.lock, pnpm-lock.yaml, or GazeDesk_Tauri_Implementation_Spec.docx

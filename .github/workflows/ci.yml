@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10"
+
+      - name: Setup Rust (GNU or MSVC on CI)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify gazedesk-core purity
+        shell: pwsh
+        run: |
+          $tree = cargo tree -p gazedesk-core
+          if ($tree -match 'tauri|windows') {
+            Write-Error "gazedesk-core must not depend on tauri or windows!"
+            exit 1
+          }
+
+      - name: Rust fmt, clippy, tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Frontend typecheck, lint, tests, build
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm exec eslint .
+          pnpm exec vitest run
+          pnpm run build
