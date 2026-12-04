@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "vision-capability",
+  "description": "Vision window capability restricted strictly to landmark ingestion and camera status",
+  "windows": ["vision"],
+  "permissions": [
+    "core:event:default",
+    "allow-ingest-frame",
+    "allow-report-camera-event",
+    "allow-send-preview-frame"
+  ]
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-send-preview-frame"
+description = "Enables the send_preview_frame command without any pre-configured scope."
+commands.allow = ["send_preview_frame"]
+
+[[permission]]
+identifier = "deny-send-preview-frame"
+description = "Denies the send_preview_frame command without any pre-configured scope."
+commands.deny = ["send_preview_frame"]

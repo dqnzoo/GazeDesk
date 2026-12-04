@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quick-correction"
+description = "Enables the quick_correction command without any pre-configured scope."
+commands.allow = ["quick_correction"]
+
+[[permission]]
+identifier = "deny-quick-correction"
+description = "Denies the quick_correction command without any pre-configured scope."
+commands.deny = ["quick_correction"]

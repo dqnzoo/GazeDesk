@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Main settings, setup coach, calibration launch, and profile manager capability",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "allow-get-config",
+    "allow-save-config",
+    "allow-list-profiles",
+    "allow-select-profile",
+    "allow-delete-profile",
+    "allow-set-preview-active",
+    "allow-start-switch-capture",
+    "allow-cancel-switch-capture",
+    "allow-start-calibration",
+    "allow-cancel-calibration",
+    "allow-quick-correction",
+    "allow-set-mode",
+    "allow-pause",
+    "allow-resume",
+    "allow-confirm-risky"
+  ]
+}

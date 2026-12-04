@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-risky"
+description = "Enables the confirm_risky command without any pre-configured scope."
+commands.allow = ["confirm_risky"]
+
+[[permission]]
+identifier = "deny-confirm-risky"
+description = "Denies the confirm_risky command without any pre-configured scope."
+commands.deny = ["confirm_risky"]

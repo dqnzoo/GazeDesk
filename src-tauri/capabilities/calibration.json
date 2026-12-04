@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "calibration-capability",
+  "description": "Calibration fullscreen window capability",
+  "windows": ["calibration"],
+  "permissions": [
+    "core:event:default",
+    "allow-cancel-calibration"
+  ]
+}

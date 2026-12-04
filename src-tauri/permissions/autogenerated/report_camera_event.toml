@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-report-camera-event"
+description = "Enables the report_camera_event command without any pre-configured scope."
+commands.allow = ["report_camera_event"]
+
+[[permission]]
+identifier = "deny-report-camera-event"
+description = "Denies the report_camera_event command without any pre-configured scope."
+commands.deny = ["report_camera_event"]
