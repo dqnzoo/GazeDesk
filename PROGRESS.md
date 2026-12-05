@@ -2,7 +2,7 @@
 
 **Project Root:** `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk`
 **Last Updated:** 2026-12-05
-**Current Phase:** Wave 1b Complete (Milestone B) -> Ready for Wave 1c (Milestone C)
+**Current Phase:** Wave 1c Complete (Milestone C) -> Running Final Gate 1 & Gate 2 Verification
 
 ---
 
@@ -15,7 +15,7 @@
 - [x] **`gazedesk-platform` & `gazedesk-sim`:** Compilable trait stubs (`injector`, `uia`, `rawinput`, `hooks`, `hotkeys`, `dpi` with `PerMonitorV2`, `screens` with virtual desktop metrics, `window_styles`, `capture`, `timer` RAII guard) + `gazedesk-sim` generator/recorder/runner and Criterion `pipeline` bench stub.
 - [x] **`src-tauri`:** `tauri.conf.json` (WebView2 CSP, `main` + tiny `vision` windows), `build.rs` (`AppManifest`), 7 role-scoped `capabilities/*.json`, `commands.rs` (`webview.label()` allowlists + `ingest_frame` raw binary body), `state.rs`, `windows.rs`, `tray.rs`, `profiles.rs`, panic/exit `ReleaseAll` guards, `SetProcessDpiAwarenessContext` at startup.
 - [x] **Frontend (`src/`):** `lib/{schemas.ts, ipc.ts, stores.ts, theme.ts}`, `vision/{camera.ts, landmarker.ts, frame_codec.ts, watchdog.ts}`, `windows/{main, vision, calibration, overlay, selector, keyboard, magnifier}/*`, `assets/words.txt`, `public/mediapipe/` WASM runtime copied locally, and Vitest `frame_codec` + `ConfigSchema` tests.
-- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (32 Rust tests across workspace + 20 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
+- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (38 Rust tests across workspace + 20 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
 
 ### Wave 1a — Parallel Core Vision, Windows Runtime, and UI Implementation
 - [x] **Milestone A (`gazedesk-core` Vision, Features, Blinks, Calibration, Model, Adaptation, Filtering):**
@@ -29,13 +29,16 @@
 - [x] **Milestone B (`gazedesk-core` Interaction Engine, Switches, Safety, Snapping, Keyboard Prediction):**
   - Implemented `dwell.rs` (`Idle->Armed->Dwelling->Fire->Cooldown`, 30 s dwell drag, top/bottom third gaze scroll, 600 ms blink suppression), `modes.rs` (one-shot vs locked, 1500 ms radial menu, switch menu nav), `switches.rs` (4 presets, 6 gestures, auto-repeat ignore, `GetDoubleClickTime` latch, 500 ms ring buffer 100 ms pre-press latch, `maxHoldS` auto-release, 2 s `AB` chord), `safety.rs` (`<= 3 clicks/s` rate limit, risky target two-step confirmation, action sanitization), `snap.rs` (fixation-only scorer + `1.5x` sticky hysteresis), `keyboard_predict.rs` (`words.txt` + bigrams + user-learned top-5), `engine.rs` (full 60 Hz tick loop, physical mouse 2 s freeze, low confidence freeze, watchdog, off-screen auto-pause, magnifier un-projection, `undo_last`), and 8 tests including `proptest` invariants in `crates/gazedesk-core/tests/interaction_safety.rs`.
 
+### Wave 1c — Simulation, Replay & Benchmarks
+- [x] **Milestone C (`gazedesk-sim`, `tests/replay`, `tools/landmark_probe`):**
+  - Implemented synthetic 478-landmark gaze/head-pose/blink/drift generator (`generator.rs`), landmark-only JSON & 5808-byte wire sequence recorder/replayer (`recorder.rs`), full `InteractionEngine` simulation runner (`runner.rs`), regression suite (`crates/gazedesk-sim/tests/sim_regression.rs`: 100.0% snapping accuracy >= 85%, 100.0% long-blink recall >= 95%, 0.00% natural-blink misread < 2%, drift recovery & >10% bad-refit rejection, scripted 2-switch + typing), Criterion benchmark (`benches/pipeline.rs`: ~2.85 µs `interaction_engine_tick`, ~4.39 µs full decode+tick), sample replay fixtures (`tests/replay/data/*.json`), and 478-landmark probe (`tools/landmark_probe/`).
+
 ---
 
 ## Pending (By Wave & Milestone)
 
-### Wave 1c (Sequential after Wave 1a + 1b)
-- [ ] **Milestone C (`gazedesk-sim`, `tests/replay`, `tools/landmark_probe`):**
-  - Implement synthetic gaze/blink/drift generator, landmark session recorder/replayer, regression thresholds (>= 85% snap, >= 95% long blink / < 2% natural blink misread), Criterion benchmark validation, `tests/replay/data/`, and `tools/landmark_probe`.
+### Final Verification Gates
+- [ ] **Gate 1 & Gate 2:** Independent test-writer verification (`GATE_RESULT.md`), cold-start code/safety review shards, and empirical challenger probes.
 
 ---
 
