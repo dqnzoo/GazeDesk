@@ -6,6 +6,7 @@ pub struct HighResTimerGuard {
 impl HighResTimerGuard {
     #[must_use]
     pub fn new(period_ms: u32) -> Self {
+        let period_ms = period_ms.max(1);
         #[cfg(windows)]
         {
             use windows::Win32::Media::timeBeginPeriod;
@@ -15,6 +16,11 @@ impl HighResTimerGuard {
             }
         }
         Self { period_ms }
+    }
+
+    #[must_use]
+    pub fn period_ms(&self) -> u32 {
+        self.period_ms
     }
 }
 

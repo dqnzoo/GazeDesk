@@ -1,27 +1,258 @@
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use gazedesk_core::traits::ScreenInfo;
+use gazedesk_core::types::{EngineState, RectI32};
+use gazedesk_platform::screens::WinScreenInfo;
+use gazedesk_platform::window_styles::{
+    apply_window_style, set_exclude_from_capture, WindowRoleStyle,
+};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
-pub fn ensure_aux_window(
+#[cfg(windows)]
+fn hwnd_raw(win: &WebviewWindow) -> Option<isize> {
+    win.hwnd().ok().map(|h| h.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn hwnd_raw(_win: &WebviewWindow) -> Option<isize> {
+    None
+}
+
+fn apply_role_style(win: &WebviewWindow, style: WindowRoleStyle) {
+    if let Some(raw) = hwnd_raw(win) {
+        let ok = apply_window_style(raw, style);
+        if !ok {
+            tracing::debug!(
+                label = win.label(),
+                ?style,
+                "apply_window_style returned false"
+            );
+        }
+    }
+}
+
+pub fn setup_initial_windows(app: &AppHandle) {
+    if let Some(vision) = app.get_webview_window("vision") {
+        let _ = vision.set_skip_taskbar(true);
+        let _ = vision.set_decorations(false);
+        let _ = vision.show();
+        apply_role_style(&vision, WindowRoleStyle::NoActivateTool);
+    }
+
+    let monitors = WinScreenInfo::new().monitors();
+    for (idx, mon) in monitors.into_iter().enumerate() {
+        let label = if idx == 0 {
+            "overlay".to_owned()
+        } else {
+            format!("overlay-{idx}")
+        };
+        if let Err(err) = ensure_overlay_window(app, &label, mon.rect) {
+            tracing::warn!(%label, %err, "failed to create overlay window");
+        }
+    }
+}
+
+pub fn ensure_overlay_window(app: &AppHandle, label: &str, rect: RectI32) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(label) {
+        let _ = existing.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
+        let _ = existing.set_size(Size::Physical(PhysicalSize::new(
+            rect.width.max(1) as u32,
+            rect.height.max(1) as u32,
+        )));
+        let _ = existing.set_ignore_cursor_events(true);
+        apply_role_style(&existing, WindowRoleStyle::ClickThroughOverlay);
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App("src/windows/overlay/index.html".into()),
+    )
+    .title("GazeDesk Overlay")
+    .position(f64::from(rect.x), f64::from(rect.y))
+    .inner_size(f64::from(rect.width.max(1)), f64::from(rect.height.max(1)))
+    .transparent(true)
+    .decorations(false)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .visible(true)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = win.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
+    let _ = win.set_size(Size::Physical(PhysicalSize::new(
+        rect.width.max(1) as u32,
+        rect.height.max(1) as u32,
+    )));
+    let _ = win.set_ignore_cursor_events(true);
+    apply_role_style(&win, WindowRoleStyle::ClickThroughOverlay);
+    Ok(())
+}
+
+pub fn open_calibration_window(app: &AppHandle, rect: RectI32) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("calibration") {
+        let _ = win.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
+        let _ = win.set_size(Size::Physical(PhysicalSize::new(
+            rect.width.max(1) as u32,
+            rect.height.max(1) as u32,
+        )));
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        "calibration",
+        WebviewUrl::App("src/windows/calibration/index.html".into()),
+    )
+    .title("GazeDesk Calibration")
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(true)
+    .visible(true)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = win.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
+    let _ = win.set_size(Size::Physical(PhysicalSize::new(
+        rect.width.max(1) as u32,
+        rect.height.max(1) as u32,
+    )));
+    let _ = win.set_focus();
+    Ok(())
+}
+
+pub fn ensure_tool_window(
     app: &AppHandle,
     label: &str,
     title: &str,
     url: &str,
-    width: f64,
-    height: f64,
+    rect: RectI32,
+    exclude_from_capture: bool,
 ) -> Result<(), String> {
-    if app.get_webview_window(label).is_some() {
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
+        let _ = win.set_size(Size::Physical(PhysicalSize::new(
+            rect.width.max(1) as u32,
+            rect.height.max(1) as u32,
+        )));
+        let _ = win.show();
+        apply_role_style(&win, WindowRoleStyle::NoActivateTool);
+        if exclude_from_capture {
+            if let Some(raw) = hwnd_raw(&win) {
+                let _ = set_exclude_from_capture(raw, true);
+            }
+        }
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
+
+    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title(title)
-        .inner_size(width, height)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
-        .visible(false)
+        .visible(true)
         .build()
         .map_err(|e| e.to_string())?;
+
+    let _ = win.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
+    let _ = win.set_size(Size::Physical(PhysicalSize::new(
+        rect.width.max(1) as u32,
+        rect.height.max(1) as u32,
+    )));
+    apply_role_style(&win, WindowRoleStyle::NoActivateTool);
+    if exclude_from_capture {
+        if let Some(raw) = hwnd_raw(&win) {
+            let _ = set_exclude_from_capture(raw, true);
+        }
+    }
     Ok(())
+}
+
+#[must_use]
+pub fn magnifier_hwnd(app: &AppHandle) -> Option<isize> {
+    app.get_webview_window("magnifier")
+        .and_then(|w| hwnd_raw(&w))
+}
+
+pub fn sync_aux_windows_from_state(app: &AppHandle, state: &EngineState, primary: RectI32) {
+    if state.keyboard_open {
+        let kw = (primary.width * 7 / 10).clamp(640, 1280);
+        let kh = (primary.height / 3).clamp(260, 420);
+        let kx = primary.x + (primary.width - kw) / 2;
+        let ky = primary.y + primary.height - kh - 24;
+        let _ = ensure_tool_window(
+            app,
+            "keyboard",
+            "GazeDesk Keyboard",
+            "src/windows/keyboard/index.html",
+            RectI32 {
+                x: kx,
+                y: ky,
+                width: kw,
+                height: kh,
+            },
+            false,
+        );
+    } else {
+        close_window_if_open(app, "keyboard");
+    }
+
+    if state.menu_open {
+        let sw = 520;
+        let sh = 240;
+        let sx = primary.x + (primary.width - sw) / 2;
+        let sy = primary.y + 32;
+        let _ = ensure_tool_window(
+            app,
+            "selector",
+            "GazeDesk Selector",
+            "src/windows/selector/index.html",
+            RectI32 {
+                x: sx,
+                y: sy,
+                width: sw,
+                height: sh,
+            },
+            false,
+        );
+    } else {
+        close_window_if_open(app, "selector");
+    }
+
+    if state.magnifier_active {
+        let bounds = state.magnifier_bounds.unwrap_or_else(|| {
+            let w = 360;
+            let h = 360;
+            let cx = (state.gaze_x.round() as i32)
+                .clamp(primary.x + w / 2, primary.x + primary.width - w / 2);
+            let cy = (state.gaze_y.round() as i32)
+                .clamp(primary.y + h / 2, primary.y + primary.height - h / 2);
+            RectI32 {
+                x: cx - w / 2,
+                y: cy - h / 2,
+                width: w,
+                height: h,
+            }
+        });
+        let _ = ensure_tool_window(
+            app,
+            "magnifier",
+            "GazeDesk Magnifier",
+            "src/windows/magnifier/index.html",
+            bounds,
+            true,
+        );
+    } else {
+        close_window_if_open(app, "magnifier");
+    }
 }
 
 pub fn close_window_if_open(app: &AppHandle, label: &str) {

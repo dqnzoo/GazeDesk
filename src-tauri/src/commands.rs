@@ -2,14 +2,16 @@ use std::sync::Arc;
 
 use gazedesk_core::config::Config;
 use gazedesk_core::frame_codec::decode_frame;
+use gazedesk_core::model::RidgeGazeModel;
 use gazedesk_core::traits::ScreenInfo;
 use gazedesk_core::types::{
-    CalibrationPointEvent, CameraEvent, ConfigWarning, InteractionMode, KeyboardKeyPayload,
-    MonitorLayoutSignature, ProfileInfo, SelectorChoice, SystemAlert, VisionPreviewFrame,
+    Action, CalibrationPointEvent, CameraEvent, ConfigWarning, InteractionMode, KeyboardKeyPayload,
+    MonitorLayoutSignature, MouseButton, ProfileInfo, SelectorChoice, SystemAlert,
+    VisionPreviewFrame,
 };
 use gazedesk_platform::screens::WinScreenInfo;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri::{AppHandle, Emitter, State, Webview};
 
 use crate::profiles;
 use crate::state::AppState;
@@ -27,10 +29,51 @@ fn ensure_allowed_window(webview: &Webview, allowed: &[&str]) -> Result<(), Stri
 }
 
 fn current_layout_signature() -> MonitorLayoutSignature {
-    let screen = WinScreenInfo::new();
-    MonitorLayoutSignature {
-        virtual_desktop: screen.virtual_desktop(),
-        monitors: screen.monitors(),
+    WinScreenInfo::new().layout_signature()
+}
+
+fn keyboard_payload_to_actions(payload: &KeyboardKeyPayload) -> Vec<Action> {
+    match payload.kind.as_str() {
+        "suggestion" => {
+            if payload.value.is_empty() {
+                Vec::new()
+            } else {
+                vec![Action::Key {
+                    combo: format!("text:{} ", payload.value),
+                }]
+            }
+        }
+        "shortcut" | "vk" => {
+            if payload.value.is_empty() {
+                Vec::new()
+            } else if payload.modifiers.is_empty() {
+                vec![Action::Key {
+                    combo: payload.value.clone(),
+                }]
+            } else {
+                let mut parts = payload.modifiers.clone();
+                parts.push(payload.value.clone());
+                vec![Action::Key {
+                    combo: parts.join("+"),
+                }]
+            }
+        }
+        "char" => {
+            if payload.value.is_empty() {
+                Vec::new()
+            } else if payload.modifiers.is_empty() {
+                vec![Action::Key {
+                    combo: format!("text:{}", payload.value),
+                }]
+            } else {
+                let mut parts = payload.modifiers.clone();
+                parts.push(payload.value.clone());
+                vec![Action::Key {
+                    combo: parts.join("+"),
+                }]
+            }
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -49,6 +92,7 @@ pub fn ingest_frame(
     };
     let t_recv = state.now_s();
     let frame = decode_frame(bytes, t_recv).map_err(|e| e.to_string())?;
+    state.record_frame_arrival(t_recv);
     state.latest_frame.store(Some(Arc::new(frame)));
     Ok(())
 }
@@ -99,7 +143,8 @@ pub fn save_config(
         let mut engine = state.engine.lock();
         engine.update_config(config.clone());
     }
-    if let Ok(app_data) = app.path().app_data_dir() {
+    state.sync_switch_config(&config);
+    if let Ok(app_data) = profiles::gazedesk_data_dir(&app) {
         profiles::save_profile_config(
             &app_data,
             &profile_name,
@@ -118,7 +163,7 @@ pub fn list_profiles(
 ) -> Result<Vec<ProfileInfo>, String> {
     ensure_allowed_window(&webview, &["main"])?;
     let active = state.engine.lock().config().profile.clone();
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let app_data = profiles::gazedesk_data_dir(&app)?;
     profiles::list_profiles(&app_data, &active)
 }
 
@@ -130,16 +175,29 @@ pub fn select_profile(
     name: String,
 ) -> Result<ProfileInfo, String> {
     ensure_allowed_window(&webview, &["main"])?;
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let app_data = profiles::gazedesk_data_dir(&app)?;
     let sig = current_layout_signature();
     let (data, info) = profiles::load_profile(&app_data, &name, Some(&sig))?;
     if let Some(profile_data) = data {
-        state.engine.lock().update_config(profile_data.config);
+        let cfg = profile_data.config.clone();
+        {
+            let mut engine = state.engine.lock();
+            engine.update_config(profile_data.config);
+            if let Some(model_json) = profile_data.model_json.as_deref() {
+                if let Ok(model) = RidgeGazeModel::from_json(model_json) {
+                    engine.set_model(Box::new(model));
+                }
+            }
+        }
+        state.sync_switch_config(&cfg);
     } else {
         let mut cfg = state.engine.lock().config().clone();
-        cfg.profile = name;
-        state.engine.lock().update_config(cfg);
+        cfg.profile = name.clone();
+        state.engine.lock().update_config(cfg.clone());
+        state.sync_switch_config(&cfg);
     }
+    let _ = profiles::save_active_profile_name(&app_data, &name);
+
     if info.layout_mismatch {
         let _ = app.emit(
             "system_alert",
@@ -158,7 +216,7 @@ pub fn select_profile(
 #[tauri::command]
 pub fn delete_profile(webview: Webview, app: AppHandle, name: String) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main"])?;
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let app_data = profiles::gazedesk_data_dir(&app)?;
     profiles::delete_profile(&app_data, &name)
 }
 
@@ -178,18 +236,14 @@ pub fn set_preview_active(
 #[tauri::command]
 pub fn start_switch_capture(webview: Webview, state: State<'_, AppState>) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main"])?;
-    state
-        .switch_capture_active
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    state.set_switch_capture(true);
     Ok(())
 }
 
 #[tauri::command]
 pub fn cancel_switch_capture(webview: Webview, state: State<'_, AppState>) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main"])?;
-    state
-        .switch_capture_active
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    state.set_switch_capture(false);
     Ok(())
 }
 
@@ -224,14 +278,7 @@ pub fn start_calibration(
         }
         engine.start_calibration(target_rect, now)
     };
-    let _ = windows::ensure_aux_window(
-        &app,
-        "calibration",
-        "GazeDesk Calibration",
-        "src/windows/calibration/index.html",
-        f64::from(target_rect.width),
-        f64::from(target_rect.height),
-    );
+    windows::open_calibration_window(&app, target_rect)?;
     let _ = app.emit("calibration_point", &event);
     Ok(event)
 }
@@ -260,6 +307,7 @@ pub fn quick_correction(
     let rect = WinScreenInfo::new().primary_monitor().rect;
     let now = state.now_s();
     let ev = state.engine.lock().start_quick_correction(rect, now);
+    let _ = windows::open_calibration_window(&app, rect);
     let _ = app.emit("calibration_point", &ev);
     Ok(ev)
 }
@@ -289,11 +337,31 @@ pub fn selector_choose(
     choice: SelectorChoice,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["selector"])?;
-    {
+    let mut actions = {
         let mut engine = state.engine.lock();
-        let _ = engine.apply_selector_choice(choice);
+        engine.apply_selector_choice(choice)
+    };
+    if matches!(choice, SelectorChoice::Undo) && actions.is_empty() {
+        let drag_active = state.engine.lock().state().drag_active;
+        if drag_active {
+            actions.push(Action::ReleaseAll);
+        } else {
+            actions.push(Action::Key {
+                combo: "Ctrl+Z".to_owned(),
+            });
+        }
+    } else if matches!(choice, SelectorChoice::QuickCorrection) {
+        let rect = WinScreenInfo::new().primary_monitor().rect;
+        let now = state.now_s();
+        let ev = state.engine.lock().start_quick_correction(rect, now);
+        let _ = windows::open_calibration_window(&app, rect);
+        let _ = app.emit("calibration_point", ev);
     }
-    let _ = app.emit("engine_state", state.snapshot_state());
+    state.execute_actions(&actions);
+    let snap = state.snapshot_state();
+    let primary = WinScreenInfo::new().primary_monitor().rect;
+    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
@@ -305,10 +373,14 @@ pub fn keyboard_key(
     payload: KeyboardKeyPayload,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["keyboard"])?;
-    {
+    let mut actions = {
         let mut engine = state.engine.lock();
-        let _ = engine.handle_keyboard_key(&payload);
+        engine.handle_keyboard_key(&payload)
+    };
+    if actions.is_empty() {
+        actions = keyboard_payload_to_actions(&payload);
     }
+    state.execute_actions(&actions);
     let _ = app.emit("engine_state", state.snapshot_state());
     Ok(())
 }
@@ -316,10 +388,11 @@ pub fn keyboard_key(
 #[tauri::command]
 pub fn pause(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main", "selector", "keyboard"])?;
-    {
+    let actions = {
         let mut engine = state.engine.lock();
-        let _ = engine.pause();
-    }
+        engine.pause()
+    };
+    state.execute_actions(&actions);
     let _ = app.emit("engine_state", state.snapshot_state());
     Ok(())
 }
@@ -343,10 +416,11 @@ pub fn confirm_risky(
     accepted: bool,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["selector", "main"])?;
-    {
+    let actions = {
         let mut engine = state.engine.lock();
-        let _ = engine.confirm_risky(accepted);
-    }
+        engine.confirm_risky(accepted)
+    };
+    state.execute_actions(&actions);
     let _ = app.emit("engine_state", state.snapshot_state());
     Ok(())
 }
@@ -360,8 +434,14 @@ pub fn magnifier_click(
     y: i32,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["magnifier"])?;
-    let _ = (x, y);
     windows::close_window_if_open(&app, "magnifier");
+    let actions = vec![
+        Action::Move { x, y },
+        Action::Click {
+            button: MouseButton::Left,
+        },
+    ];
+    state.execute_actions(&actions);
     let _ = app.emit("engine_state", state.snapshot_state());
     Ok(())
 }
@@ -376,4 +456,48 @@ pub fn magnifier_dismiss(
     windows::close_window_if_open(&app, "magnifier");
     let _ = app.emit("engine_state", state.snapshot_state());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_payload_maps_to_actions() {
+        let ch = KeyboardKeyPayload {
+            kind: "char".to_owned(),
+            value: "é".to_owned(),
+            modifiers: Vec::new(),
+        };
+        assert_eq!(
+            keyboard_payload_to_actions(&ch),
+            vec![Action::Key {
+                combo: "text:é".to_owned(),
+            }]
+        );
+
+        let sc = KeyboardKeyPayload {
+            kind: "shortcut".to_owned(),
+            value: "C".to_owned(),
+            modifiers: vec!["Ctrl".to_owned()],
+        };
+        assert_eq!(
+            keyboard_payload_to_actions(&sc),
+            vec![Action::Key {
+                combo: "Ctrl+C".to_owned(),
+            }]
+        );
+
+        let sug = KeyboardKeyPayload {
+            kind: "suggestion".to_owned(),
+            value: "hello".to_owned(),
+            modifiers: Vec::new(),
+        };
+        assert_eq!(
+            keyboard_payload_to_actions(&sug),
+            vec![Action::Key {
+                combo: "text:hello ".to_owned(),
+            }]
+        );
+    }
 }
