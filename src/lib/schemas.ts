@@ -146,6 +146,11 @@ export const MonitorInfoSchema = z.object({
   isPrimary: z.boolean(),
 });
 
+export const MonitorLayoutSignatureSchema = z.object({
+  virtualDesktop: RectI32Schema,
+  monitors: z.array(MonitorInfoSchema),
+});
+
 export const ProfileInfoSchema = z.object({
   name: z.string(),
   calibratedAt: z.string().nullable(),
@@ -181,6 +186,7 @@ export const SwitchInputSpecSchema = z.object({
   device: z.string().min(1),
 });
 
+export const SwitchPresetSchema = z.enum(['one_button', 'mouse_buttons', 'action_command', 'custom']);
 export const SwitchTargetSchema = z.enum(['A', 'B', 'AB']);
 export const SwitchGestureSchema = z.enum([
   'press',
@@ -230,7 +236,7 @@ export const ConfigSchema = z
       wink: z.boolean(),
     }),
     switches: z.object({
-      preset: z.enum(['one_button', 'mouse_buttons', 'action_command', 'custom']),
+      preset: SwitchPresetSchema,
       inputs: z.object({
         A: SwitchInputSpecSchema,
         B: SwitchInputSpecSchema.nullable(),
@@ -310,20 +316,36 @@ export const ConfigSchema = z
     }
   });
 
+export type RectI32 = z.infer<typeof RectI32Schema>;
+export type MouseButton = z.infer<typeof MouseButtonSchema>;
+export type CursorMode = z.infer<typeof CursorModeSchema>;
+export type DwellPhase = z.infer<typeof DwellPhaseSchema>;
+export type FreezeReason = z.infer<typeof FreezeReasonSchema>;
+export type CalibrationPhase = z.infer<typeof CalibrationPhaseSchema>;
+export type RegionAccuracy = z.infer<typeof RegionAccuracySchema>;
+export type CameraEventKind = z.infer<typeof CameraEventKindSchema>;
 export type EngineState = z.infer<typeof EngineStateSchema>;
 export type Config = z.infer<typeof ConfigSchema>;
 export type CameraEvent = z.infer<typeof CameraEventSchema>;
 export type CalibrationPointEvent = z.infer<typeof CalibrationPointEventSchema>;
 export type CalibrationResult = z.infer<typeof CalibrationResultSchema>;
 export type TrackingQualityEvent = z.infer<typeof TrackingQualityEventSchema>;
+export type QualityIssue = z.infer<typeof QualityIssueSchema>;
 export type VisionPreviewFrame = z.infer<typeof VisionPreviewFrameSchema>;
 export type SelectorChoice = z.infer<typeof SelectorChoiceSchema>;
 export type KeyboardKeyPayload = z.infer<typeof KeyboardKeyPayloadSchema>;
 export type ConfigWarning = z.infer<typeof ConfigWarningSchema>;
+export type MonitorInfo = z.infer<typeof MonitorInfoSchema>;
+export type MonitorLayoutSignature = z.infer<typeof MonitorLayoutSignatureSchema>;
 export type ProfileInfo = z.infer<typeof ProfileInfoSchema>;
 export type MagnifierFrame = z.infer<typeof MagnifierFrameSchema>;
 export type SystemAlert = z.infer<typeof SystemAlertSchema>;
 export type SwitchCapturedEvent = z.infer<typeof SwitchCapturedEventSchema>;
+export type SwitchPreset = z.infer<typeof SwitchPresetSchema>;
+export type SwitchTarget = z.infer<typeof SwitchTargetSchema>;
+export type SwitchGesture = z.infer<typeof SwitchGestureSchema>;
+export type SwitchBinding = z.infer<typeof SwitchBindingSchema>;
+export type SwitchInputSpec = z.infer<typeof SwitchInputSpecSchema>;
 export type InteractionMode = z.infer<typeof InteractionModeSchema>;
 
 export const DEFAULT_ENGINE_STATE: EngineState = {
@@ -354,3 +376,199 @@ export const DEFAULT_ENGINE_STATE: EngineState = {
   riskyPending: null,
   lastError: null,
 };
+
+export const DEFAULT_CONFIG: Config = {
+  profile: 'default',
+  camera: { deviceId: null, width: 1280, height: 720, fps: 30 },
+  calibration: { points: 9, settleMs: 350, collectMs: 900, displayLatencyMs: 50 },
+  filter: { mincutoff: 0.8, beta: 0.01, deadzonePx: 8 },
+  fixation: { minMs: 150, dispersionPx: 60 },
+  click: {
+    mode: 'dwell+switch',
+    dwellMs: 900,
+    cooldownMs: 500,
+    longBlinkMs: 600,
+    doubleBlink: false,
+    wink: false,
+  },
+  switches: {
+    preset: 'action_command',
+    inputs: {
+      A: { type: 'key', key: 'F13', device: 'any' },
+      B: { type: 'key', key: 'F14', device: 'any' },
+    },
+    debounceMs: 30,
+    minPressMs: 0,
+    latchMs: 100,
+    maxHoldS: 60,
+    tapMaxMs: 250,
+    longPressMs: 600,
+    doubleTapMs: 350,
+    chordMs: 2000,
+    swallow: true,
+    snapOnPress: true,
+    bindings: [
+      { switch: 'A', gesture: 'press', action: 'mouse.current' },
+      { switch: 'B', gesture: 'tap', action: 'mode.next' },
+      { switch: 'B', gesture: 'long_press', action: 'menu.open' },
+      { switch: 'B', gesture: 'double_tap', action: 'snap.toggle' },
+      { switch: 'AB', gesture: 'chord', action: 'app.pause' },
+    ],
+  },
+  snap: { enabled: true, radiusPx: 120, hysteresis: 1.5 },
+  safety: { panicHotkey: 'Ctrl+Alt+Shift+G', confirmRisky: true, autoPauseNoFaceS: 3 },
+  ui: { largeMode: false, sounds: true, theme: 'auto', selectorPause: true },
+  privacy: { saveFrames: false, recordLandmarks: false },
+};
+
+function isCommonTypingKey(key: string): boolean {
+  const trimmed = key.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === 'space' ||
+    lower === 'enter' ||
+    lower === 'return' ||
+    lower === 'tab' ||
+    lower === 'backspace'
+  ) {
+    return true;
+  }
+  return /^[a-z0-9]$/i.test(trimmed);
+}
+
+export function computeConfigWarnings(cfg: Config): ConfigWarning[] {
+  const warnings: ConfigWarning[] = [];
+
+  const hasPauseBinding = cfg.switches.bindings.some((b) => b.action === 'app.pause');
+  const hasAbChord = cfg.switches.bindings.some(
+    (b) => b.switch === 'AB' && b.gesture === 'chord',
+  );
+  if (!hasPauseBinding && !hasAbChord && !(cfg.ui.selectorPause ?? true)) {
+    warnings.push({
+      code: 'NO_PAUSE_PATH',
+      message:
+        'No pause path configured (no app.pause binding, no AB chord, and selector pause is disabled).',
+    });
+  }
+
+  for (const sw of ['A', 'B'] as const) {
+    const hasDoubleTap = cfg.switches.bindings.some(
+      (b) => b.switch === sw && b.gesture === 'double_tap',
+    );
+    if (hasDoubleTap) {
+      warnings.push({
+        code: 'DOUBLE_TAP_DELAY',
+        message: `Double-tap binding on switch ${sw} delays single tap by ${cfg.switches.doubleTapMs} ms.`,
+      });
+    }
+  }
+
+  if (cfg.switches.swallow) {
+    const entries: Array<['A' | 'B', SwitchInputSpec | null]> = [
+      ['A', cfg.switches.inputs.A],
+      ['B', cfg.switches.inputs.B],
+    ];
+    for (const [label, spec] of entries) {
+      if (spec && spec.type === 'key' && isCommonTypingKey(spec.key)) {
+        warnings.push({
+          code: 'SWALLOWED_TYPING_KEY',
+          message: `Switch ${label} uses common typing key '${spec.key}' with swallow enabled.`,
+        });
+      }
+    }
+  }
+
+  return warnings;
+}
+
+export interface ConfigValidationReport {
+  valid: boolean;
+  errors: string[];
+  warnings: ConfigWarning[];
+}
+
+export const ProfileDataSchema = z.object({
+  version: z.number().int(),
+  name: z.string(),
+  config: ConfigSchema,
+  earBaseline: z.tuple([z.number(), z.number()]).nullable(),
+  modelJson: z.string().nullable(),
+  calibratedAt: z.string().nullable(),
+  medianErrorPx: z.number().nullable(),
+  monitorLayout: MonitorLayoutSignatureSchema.nullable(),
+});
+
+export type ProfileData = z.infer<typeof ProfileDataSchema>;
+
+export function validateConfig(cfg: Config): ConfigValidationReport {
+  const parsed = ConfigSchema.safeParse(cfg);
+  if (!parsed.success) {
+    const errors = parsed.error.issues.map((issue) => issue.message);
+    return { valid: false, errors, warnings: computeConfigWarnings(cfg) };
+  }
+  return { valid: true, errors: [], warnings: computeConfigWarnings(parsed.data) };
+}
+
+export const validateConfigWithWarnings = validateConfig;
+
+export const SWITCH_ACTION_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'mouse.current', label: 'Current Click Mode' },
+  { value: 'mouse.left', label: 'Left Click' },
+  { value: 'mouse.right', label: 'Right Click' },
+  { value: 'mouse.double', label: 'Double Click' },
+  { value: 'mouse.drag', label: 'Drag / Drop' },
+  { value: 'mode.next', label: 'Cycle Click Mode' },
+  { value: 'menu.open', label: 'Open Selector Menu' },
+  { value: 'snap.toggle', label: 'Toggle UI Snap' },
+  { value: 'keyboard.toggle', label: 'Toggle Keyboard' },
+  { value: 'magnifier.open', label: 'Open Magnifier' },
+  { value: 'quick.correction', label: 'Quick 1-Pt Correction' },
+  { value: 'action.undo', label: 'Undo Last Action' },
+  { value: 'app.pause', label: 'Pause / Resume GazeDesk' },
+];
+
+export function bindingsForPreset(preset: SwitchPreset, hasB: boolean): SwitchBinding[] {
+  switch (preset) {
+    case 'one_button':
+      return [
+        { switch: 'A', gesture: 'tap', action: 'mouse.current' },
+        { switch: 'A', gesture: 'double_tap', action: 'mode.next' },
+        { switch: 'A', gesture: 'long_press', action: 'menu.open' },
+      ];
+    case 'mouse_buttons':
+      return hasB
+        ? [
+            { switch: 'A', gesture: 'press', action: 'mouse.left' },
+            { switch: 'B', gesture: 'press', action: 'mouse.right' },
+            { switch: 'AB', gesture: 'chord', action: 'app.pause' },
+          ]
+        : [{ switch: 'A', gesture: 'press', action: 'mouse.left' }];
+    case 'action_command':
+      return hasB
+        ? [
+            { switch: 'A', gesture: 'press', action: 'mouse.current' },
+            { switch: 'B', gesture: 'tap', action: 'mode.next' },
+            { switch: 'B', gesture: 'long_press', action: 'menu.open' },
+            { switch: 'B', gesture: 'double_tap', action: 'snap.toggle' },
+            { switch: 'AB', gesture: 'chord', action: 'app.pause' },
+          ]
+        : [{ switch: 'A', gesture: 'press', action: 'mouse.current' }];
+    case 'custom':
+      return [];
+  }
+}
+
+/**
+ * Maps a single 0..1 Smooth-vs-Responsive slider (0 = smoothest, 1 = fastest)
+ * onto OneEuro filter parameters: mincutoff in [0.3, 1.5] and beta in [0.001, 0.05].
+ */
+export function responsivenessToFilter(responsiveness: number): { mincutoff: number; beta: number } {
+  const t = Math.min(1, Math.max(0, responsiveness));
+  const mincutoff = Number((0.3 + t * 1.2).toFixed(2));
+  const beta = Number((0.001 + t * 0.049).toFixed(4));
+  return { mincutoff, beta };
+}
+
+export function filterToResponsiveness(mincutoff: number): number {
+  return Math.min(1, Math.max(0, (mincutoff - 0.3) / 1.2));
+}

@@ -7,6 +7,33 @@ export interface CameraOptions {
   fps: number;
 }
 
+export const DEFAULT_CAMERA_OPTIONS: CameraOptions = {
+  deviceId: null,
+  width: 1280,
+  height: 720,
+  fps: 30,
+};
+
+export interface CameraControllerOptions {
+  camera?: Partial<CameraOptions>;
+  retryDelayMs?: number;
+  onStreamReady?: (stream: MediaStream) => void;
+  onStreamLost?: (reason: string) => void;
+  onPermissionDenied?: (detail: string) => void;
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (err && typeof err === 'object') {
+    const name = 'name' in err ? String((err as { name: unknown }).name) : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return true;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  return lower.includes('permission') || lower.includes('denied') || lower.includes('notallowed');
+}
+
 export async function startCameraStream(
   videoEl: HTMLVideoElement,
   options: CameraOptions,
@@ -33,14 +60,20 @@ export async function startCameraStream(
 
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
     videoEl.srcObject = stream;
-    await videoEl.play();
+    if (typeof videoEl.play === 'function') {
+      await videoEl.play();
+    }
 
     const [track] = stream.getVideoTracks();
     if (track) {
-      track.addEventListener('ended', () => {
-        void reportCameraEvent({ kind: 'lost', detail: 'Video track ended' });
-        onStreamLost();
-      });
+      track.addEventListener(
+        'ended',
+        () => {
+          void reportCameraEvent({ kind: 'lost', detail: 'Video track ended' });
+          onStreamLost();
+        },
+        { once: true },
+      );
     }
 
     await reportCameraEvent({
@@ -50,11 +83,173 @@ export async function startCameraStream(
     return stream;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const denied = msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('denied');
+    const denied = isPermissionDeniedError(err);
     await reportCameraEvent({
       kind: denied ? 'permissionDenied' : 'lost',
       detail: msg,
     });
     return null;
+  }
+}
+
+export class CameraManager {
+  private readonly videoEl: HTMLVideoElement;
+  private readonly cameraOptions: CameraOptions;
+  private readonly retryDelayMs: number;
+  private readonly callbacks: Omit<CameraControllerOptions, 'camera' | 'retryDelayMs'>;
+
+  private active = false;
+  private currentStream: MediaStream | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private connecting = false;
+  private deviceChangeListener: (() => void) | null = null;
+
+  constructor(videoEl: HTMLVideoElement, opts: CameraControllerOptions = {}) {
+    this.videoEl = videoEl;
+    this.cameraOptions = { ...DEFAULT_CAMERA_OPTIONS, ...opts.camera };
+    this.retryDelayMs = opts.retryDelayMs ?? 2000;
+    this.callbacks = {
+      onStreamReady: opts.onStreamReady,
+      onStreamLost: opts.onStreamLost,
+      onPermissionDenied: opts.onPermissionDenied,
+    };
+  }
+
+  public async start(): Promise<void> {
+    this.active = true;
+    this.attachDeviceChangeListener();
+    await this.attemptConnect();
+  }
+
+  public stop(): void {
+    this.active = false;
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.detachDeviceChangeListener();
+    this.stopCurrentStream();
+  }
+
+  private attachDeviceChangeListener(): void {
+    if (this.deviceChangeListener || !navigator.mediaDevices?.addEventListener) return;
+    this.deviceChangeListener = () => {
+      if (!this.active) return;
+      const tracks = this.currentStream?.getVideoTracks() ?? [];
+      const hasLiveTrack = tracks.some((t) => t.readyState === 'live');
+      if (!hasLiveTrack) {
+        void this.handleLost('Camera device change detected without live video track');
+      }
+    };
+    navigator.mediaDevices.addEventListener('devicechange', this.deviceChangeListener);
+  }
+
+  private detachDeviceChangeListener(): void {
+    if (this.deviceChangeListener && navigator.mediaDevices?.removeEventListener) {
+      navigator.mediaDevices.removeEventListener('devicechange', this.deviceChangeListener);
+    }
+    this.deviceChangeListener = null;
+  }
+
+  private stopCurrentStream(): void {
+    if (this.currentStream) {
+      for (const track of this.currentStream.getTracks()) {
+        track.stop();
+      }
+      this.currentStream = null;
+    }
+    this.videoEl.srcObject = null;
+  }
+
+  private scheduleRetry(): void {
+    if (!this.active || this.retryTimer !== null) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.active) {
+        void this.attemptConnect();
+      }
+    }, this.retryDelayMs);
+  }
+
+  private async handleLost(reason: string): Promise<void> {
+    this.stopCurrentStream();
+    await reportCameraEvent({ kind: 'lost', detail: reason });
+    this.callbacks.onStreamLost?.(reason);
+    this.scheduleRetry();
+  }
+
+  private async attemptConnect(): Promise<void> {
+    if (!this.active || this.connecting) return;
+    this.connecting = true;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        await reportCameraEvent({
+          kind: 'lost',
+          detail: 'navigator.mediaDevices.getUserMedia unavailable in this WebView context',
+        });
+        this.callbacks.onStreamLost?.('getUserMedia unavailable');
+        this.scheduleRetry();
+        return;
+      }
+
+      const constraints: MediaStreamConstraints = {
+        video: {
+          deviceId: this.cameraOptions.deviceId
+            ? { exact: this.cameraOptions.deviceId }
+            : undefined,
+          width: { ideal: this.cameraOptions.width },
+          height: { ideal: this.cameraOptions.height },
+          frameRate: { ideal: this.cameraOptions.fps },
+        },
+        audio: false,
+      };
+
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (!this.active) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+
+      const [track] = stream.getVideoTracks();
+      if (!track) {
+        for (const t of stream.getTracks()) t.stop();
+        await this.handleLost('Camera stream contained no video track');
+        return;
+      }
+
+      this.currentStream = stream;
+      this.videoEl.srcObject = stream;
+      if (typeof this.videoEl.play === 'function') {
+        await this.videoEl.play();
+      }
+
+      track.addEventListener(
+        'ended',
+        () => {
+          if (!this.active) return;
+          void this.handleLost('Video track ended');
+        },
+        { once: true },
+      );
+
+      await reportCameraEvent({
+        kind: 'started',
+        detail: `${this.cameraOptions.width}x${this.cameraOptions.height}@${this.cameraOptions.fps}`,
+      });
+      this.callbacks.onStreamReady?.(stream);
+    } catch (err) {
+      if (!this.active) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isPermissionDeniedError(err)) {
+        await reportCameraEvent({ kind: 'permissionDenied', detail: msg });
+        this.callbacks.onPermissionDenied?.(msg);
+      } else {
+        await reportCameraEvent({ kind: 'lost', detail: msg });
+        this.callbacks.onStreamLost?.(msg);
+        this.scheduleRetry();
+      }
+    } finally {
+      this.connecting = false;
+    }
   }
 }

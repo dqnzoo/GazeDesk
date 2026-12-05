@@ -1,63 +1,402 @@
-import { useEffect } from 'react';
-import { getConfig, onEngineState, onTrackingQuality, pauseEngine, resumeEngine } from '../../lib/ipc';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  confirmRisky,
+  getConfig,
+  listProfiles,
+  onCalibrationPoint,
+  onCalibrationResult,
+  onCameraEvent,
+  onEngineState,
+  onSwitchCaptured,
+  onSystemAlert,
+  onTrackingQuality,
+  onVisionPreview,
+  pauseEngine,
+  quickCorrection,
+  resumeEngine,
+} from '../../lib/ipc';
+import { DEFAULT_CONFIG, type ProfileInfo } from '../../lib/schemas';
 import { useGazeDeskStore } from '../../lib/stores';
 import { getAccessibilityTokens } from '../../lib/theme';
+import { CalibrationPanel } from './CalibrationPanel';
+import { ProfilesPanel } from './ProfilesPanel';
+import { SettingsPanel } from './SettingsPanel';
+import { SetupCoachPanel } from './SetupCoachPanel';
+
+type MainTab = 'coach' | 'calibration' | 'settings' | 'profiles';
 
 export function MainApp() {
   const engineState = useGazeDeskStore((s) => s.engineState);
   const config = useGazeDeskStore((s) => s.config);
   const quality = useGazeDeskStore((s) => s.trackingQuality);
+  const preview = useGazeDeskStore((s) => s.visionPreview);
+  const calibrationPoint = useGazeDeskStore((s) => s.calibrationPoint);
+  const calibrationResult = useGazeDeskStore((s) => s.calibrationResult);
+  const switchCaptured = useGazeDeskStore((s) => s.switchCaptured);
+  const lastAlert = useGazeDeskStore((s) => s.lastAlert);
+  const cameraEvent = useGazeDeskStore((s) => s.cameraEvent);
+
   const setConfig = useGazeDeskStore((s) => s.setConfig);
   const setEngineState = useGazeDeskStore((s) => s.setEngineState);
   const setTrackingQuality = useGazeDeskStore((s) => s.setTrackingQuality);
+  const setVisionPreview = useGazeDeskStore((s) => s.setVisionPreview);
+  const setCalibrationPoint = useGazeDeskStore((s) => s.setCalibrationPoint);
+  const setCalibrationResult = useGazeDeskStore((s) => s.setCalibrationResult);
+  const setSwitchCaptured = useGazeDeskStore((s) => s.setSwitchCaptured);
+  const setLastAlert = useGazeDeskStore((s) => s.setLastAlert);
+  const setCameraEvent = useGazeDeskStore((s) => s.setCameraEvent);
+
+  const [tab, setTab] = useState<MainTab>('coach');
+  const [previewEnabled, setPreviewEnabled] = useState(true);
+  const [showGuide, setShowGuide] = useState(true);
+  const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
+  const [calibPointsOverride, setCalibPointsOverride] = useState<4 | 9 | 13 | null>(null);
+
+  const refreshData = useCallback(async () => {
+    const [cfg, profs] = await Promise.all([
+      getConfig().catch(() => null),
+      listProfiles().catch(() => null),
+    ]);
+    if (cfg) setConfig(cfg);
+    if (profs) setProfiles(profs);
+  }, [setConfig]);
 
   useEffect(() => {
-    void getConfig().then(setConfig).catch(() => undefined);
-    const unState = onEngineState(setEngineState);
-    const unQual = onTrackingQuality(setTrackingQuality);
+    void refreshData();
+    const unsubs = [
+      onEngineState(setEngineState),
+      onTrackingQuality(setTrackingQuality),
+      onVisionPreview(setVisionPreview),
+      onCalibrationPoint(setCalibrationPoint),
+      onCalibrationResult(setCalibrationResult),
+      onSwitchCaptured(setSwitchCaptured),
+      onSystemAlert(setLastAlert),
+      onCameraEvent(setCameraEvent),
+    ];
     return () => {
-      void unState.then((f) => f());
-      void unQual.then((f) => f());
+      for (const p of unsubs) {
+        void p.then((f) => f());
+      }
     };
-  }, [setConfig, setEngineState, setTrackingQuality]);
+  }, [
+    refreshData,
+    setEngineState,
+    setTrackingQuality,
+    setVisionPreview,
+    setCalibrationPoint,
+    setCalibrationResult,
+    setSwitchCaptured,
+    setLastAlert,
+    setCameraEvent,
+  ]);
 
-  const tokens = getAccessibilityTokens(config?.ui.largeMode ?? false);
+  const effectiveConfig = config ?? DEFAULT_CONFIG;
+  const tokens = getAccessibilityTokens(
+    effectiveConfig.ui.largeMode,
+    effectiveConfig.ui.theme,
+  );
+  const activePoints = calibPointsOverride ?? effectiveConfig.calibration.points;
 
   return (
-    <main className="min-h-screen p-6 space-y-4">
-      <header className="flex items-center justify-between border-b border-slate-800 pb-4">
+    <main
+      data-testid="main-root"
+      className="min-h-screen p-5 space-y-5"
+      style={{
+        backgroundColor: tokens.palette.bg,
+        color: tokens.palette.text,
+        fontSize: tokens.fontSizePx,
+      }}
+    >
+      {/* Header */}
+      <header
+        className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
+        style={{ borderColor: tokens.palette.border }}
+      >
         <div>
           <h1 className="text-2xl font-bold">GazeDesk</h1>
-          <p className="text-sm text-slate-400">
-            Local-only gaze &amp; adaptive switch desktop control
+          <p className="text-sm" style={{ color: tokens.palette.muted }}>
+            Local-only gaze &amp; adaptive switch control • Profile:{' '}
+            <strong>{effectiveConfig.profile}</strong> • Panic Hotkey:{' '}
+            <kbd className="rounded border px-1.5 py-0.5 text-xs">
+              {effectiveConfig.safety.panicHotkey}
+            </kbd>
           </p>
         </div>
-        <button
-          type="button"
-          style={{ minWidth: tokens.minTargetPx, minHeight: tokens.minTargetPx }}
-          onClick={() => (engineState.paused ? void resumeEngine() : void pauseEngine())}
-          className="rounded-lg bg-amber-500 px-4 font-semibold text-slate-950 hover:bg-amber-400"
-        >
-          {engineState.paused ? 'Resume' : 'Pause'}
-        </button>
+
+        <div className="flex flex-wrap items-center" style={{ gap: tokens.gapPx }}>
+          <button
+            type="button"
+            data-testid="main-quick-correction-btn"
+            onClick={() => void quickCorrection()}
+            style={{
+              minWidth: tokens.minTargetPx,
+              minHeight: tokens.minTargetPx,
+              backgroundColor: tokens.palette.surface,
+              borderColor: tokens.palette.border,
+              color: tokens.palette.text,
+            }}
+            className="rounded-xl border px-4 text-sm font-semibold"
+          >
+            Quick 1-Pt Correction
+          </button>
+
+          <button
+            type="button"
+            data-testid="main-pause-btn"
+            onClick={() => (engineState.paused ? void resumeEngine() : void pauseEngine())}
+            style={{
+              minWidth: tokens.minTargetPx * 1.5,
+              minHeight: tokens.minTargetPx,
+              backgroundColor: engineState.paused ? tokens.palette.success : tokens.palette.warn,
+              color: '#020617',
+            }}
+            className="rounded-xl px-5 font-bold"
+          >
+            {engineState.paused ? 'Resume' : 'Pause'}
+          </button>
+        </div>
       </header>
-      <section className="grid grid-cols-2 gap-4 text-sm">
-        <div className="rounded-lg border border-slate-800 bg-slate-900 p-4">
-          <h2 className="font-semibold text-slate-200">Engine Mirror</h2>
-          <p className="mt-2 text-slate-400">Mode: {engineState.mode}</p>
-          <p className="text-slate-400">Cursor: {engineState.cursorMode}</p>
-          <p className="text-slate-400">
-            Quality: {quality ? `${Math.round(quality.score * 100)}%` : 'Waiting for vision'}
-          </p>
+
+      {/* First-run Privacy Notice & Quick Guide */}
+      {showGuide && (
+        <section
+          data-testid="privacy-guide-banner"
+          className="rounded-xl border p-4 space-y-2"
+          style={{
+            backgroundColor: tokens.palette.surface,
+            borderColor: tokens.palette.accent,
+          }}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold">Privacy-First Local Processing &amp; Quick Start</h2>
+              <p className="mt-1 text-sm" style={{ color: tokens.palette.muted }}>
+                Camera frames and facial landmarks are processed 100% locally in WebView2 memory —
+                no raw video is ever saved to disk or sent over any network. Press{' '}
+                <strong>{effectiveConfig.safety.panicHotkey}</strong> anytime for instant OS-level
+                pause &amp; release.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowGuide(false)}
+              style={{
+                minWidth: tokens.minTargetPx,
+                minHeight: 44,
+                backgroundColor: tokens.palette.surfaceAlt,
+                borderColor: tokens.palette.border,
+              }}
+              className="rounded-lg border px-3 text-xs font-semibold"
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="grid gap-2 pt-1 text-xs sm:grid-cols-3">
+            <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
+              <strong>1. Setup Coach:</strong> Center your face in the mirrored preview until
+              quality is &ge;75%.
+            </div>
+            <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
+              <strong>2. Calibrate:</strong> Run 9-point calibration and check the regional accuracy
+              heatmap.
+            </div>
+            <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
+              <strong>3. Control:</strong> Dwell or press Switch A to click; use Switch B or Selector
+              to change modes.
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Risky confirmation & System alert banners */}
+      {engineState.riskyPending && (
+        <div
+          data-testid="main-risky-prompt"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 p-3"
+          style={{
+            backgroundColor: tokens.palette.surface,
+            borderColor: tokens.palette.warn,
+          }}
+        >
+          <span className="text-sm font-semibold">
+            Confirm risky target <strong>{engineState.riskyPending}</strong>?
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void confirmRisky(true)}
+              style={{
+                minWidth: tokens.minTargetPx,
+                minHeight: tokens.minTargetPx,
+                backgroundColor: tokens.palette.warn,
+                color: '#020617',
+              }}
+              className="rounded-lg px-4 font-bold"
+            >
+              Confirm
+            </button>
+            <button
+              type="button"
+              onClick={() => void confirmRisky(false)}
+              style={{
+                minWidth: tokens.minTargetPx,
+                minHeight: tokens.minTargetPx,
+                backgroundColor: tokens.palette.surfaceAlt,
+                borderColor: tokens.palette.border,
+              }}
+              className="rounded-lg border px-4 font-semibold"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-900 p-4">
-          <h2 className="font-semibold text-slate-200">Privacy Notice</h2>
-          <p className="mt-2 text-slate-400">
-            Camera processing runs 100% locally in WebView2. Raw frames are never saved or sent over
-            the network.
-          </p>
+      )}
+
+      {lastAlert && (
+        <div
+          data-testid="main-system-alert"
+          className="rounded-xl border px-4 py-2.5 text-sm"
+          style={{
+            backgroundColor: tokens.palette.surface,
+            borderColor:
+              lastAlert.level === 'error'
+                ? tokens.palette.danger
+                : lastAlert.level === 'warn'
+                  ? tokens.palette.warn
+                  : tokens.palette.accent,
+          }}
+        >
+          <strong>[{lastAlert.code}]</strong> {lastAlert.message}
+        </div>
+      )}
+
+      {/* Live Engine Mirror Summary */}
+      <section className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <div
+          className="rounded-xl border p-3"
+          style={{ backgroundColor: tokens.palette.surface, borderColor: tokens.palette.border }}
+        >
+          <div className="text-xs" style={{ color: tokens.palette.muted }}>
+            Click Mode
+          </div>
+          <div className="mt-1 font-bold uppercase" data-testid="main-mode-value">
+            {engineState.mode}
+            {engineState.modeLocked ? ' (Locked)' : ''}
+          </div>
+        </div>
+
+        <div
+          className="rounded-xl border p-3"
+          style={{ backgroundColor: tokens.palette.surface, borderColor: tokens.palette.border }}
+        >
+          <div className="text-xs" style={{ color: tokens.palette.muted }}>
+            Cursor State
+          </div>
+          <div className="mt-1 font-bold uppercase" data-testid="main-cursor-value">
+            {engineState.paused ? 'PAUSED' : engineState.cursorMode}
+          </div>
+        </div>
+
+        <div
+          className="rounded-xl border p-3"
+          style={{ backgroundColor: tokens.palette.surface, borderColor: tokens.palette.border }}
+        >
+          <div className="text-xs" style={{ color: tokens.palette.muted }}>
+            Tracking Quality
+          </div>
+          <div className="mt-1 font-bold">
+            {quality ? `${Math.round(quality.score * 100)}%` : 'Waiting'}
+          </div>
+        </div>
+
+        <div
+          className="rounded-xl border p-3"
+          style={{ backgroundColor: tokens.palette.surface, borderColor: tokens.palette.border }}
+        >
+          <div className="text-xs" style={{ color: tokens.palette.muted }}>
+            Gaze Confidence
+          </div>
+          <div className="mt-1 font-bold">
+            {engineState.gazeValid ? `${Math.round(engineState.gazeConfidence * 100)}%` : 'Invalid'}
+          </div>
         </div>
       </section>
+
+      {/* Navigation Tabs */}
+      <nav className="flex flex-wrap" style={{ gap: tokens.gapPx }} aria-label="GazeDesk sections">
+        {(
+          [
+            { id: 'coach', label: 'Setup Coach' },
+            { id: 'calibration', label: 'Calibration & Heatmap' },
+            { id: 'settings', label: 'Settings & Switches' },
+            { id: 'profiles', label: 'Profiles' },
+          ] as const
+        ).map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`tab-${item.id}`}
+              aria-selected={active}
+              onClick={() => setTab(item.id)}
+              style={{
+                minWidth: tokens.minTargetPx * 1.5,
+                minHeight: tokens.minTargetPx,
+                backgroundColor: active ? tokens.palette.accent : tokens.palette.surface,
+                color: active ? tokens.palette.accentText : tokens.palette.text,
+                borderColor: active ? tokens.palette.accent : tokens.palette.border,
+              }}
+              className="rounded-xl border-2 px-5 font-bold"
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {tab === 'coach' && (
+        <SetupCoachPanel
+          tokens={tokens}
+          quality={quality}
+          preview={preview}
+          cameraEvent={cameraEvent}
+          previewEnabled={previewEnabled}
+          onTogglePreview={setPreviewEnabled}
+        />
+      )}
+
+      {tab === 'calibration' && (
+        <CalibrationPanel
+          tokens={tokens}
+          points={activePoints}
+          onChangePoints={setCalibPointsOverride}
+          calibrationPoint={calibrationPoint}
+          calibrationResult={calibrationResult}
+        />
+      )}
+
+      {tab === 'settings' && (
+        <SettingsPanel
+          tokens={tokens}
+          config={effectiveConfig}
+          switchCaptured={switchCaptured}
+          onClearCaptured={() => setSwitchCaptured(null)}
+          onConfigSaved={(saved) => {
+            setConfig(saved);
+            void listProfiles().then(setProfiles).catch(() => undefined);
+          }}
+        />
+      )}
+
+      {tab === 'profiles' && (
+        <ProfilesPanel
+          tokens={tokens}
+          profiles={profiles}
+          currentConfig={effectiveConfig}
+          onRefresh={refreshData}
+        />
+      )}
     </main>
   );
 }

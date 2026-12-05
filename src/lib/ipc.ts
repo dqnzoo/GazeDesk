@@ -18,6 +18,10 @@ import type {
   VisionPreviewFrame,
 } from './schemas';
 
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
 export async function ingestFrameBytes(bytes: Uint8Array): Promise<void> {
   await invoke('ingest_frame', bytes);
 }
@@ -143,4 +147,8 @@ export function onMagnifierFrame(cb: (ev: MagnifierFrame) => void): Promise<Unli
 
 export function onSystemAlert(cb: (ev: SystemAlert) => void): Promise<UnlistenFn> {
   return listen<SystemAlert>('system_alert', (ev) => cb(ev.payload));
+}
+
+export function onCameraEvent(cb: (ev: CameraEvent) => void): Promise<UnlistenFn> {
+  return listen<CameraEvent>('camera_event', (ev) => cb(ev.payload));
 }
