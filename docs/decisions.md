@@ -47,4 +47,15 @@ All deviations from `GazeDesk_Tauri_Implementation_Spec.docx`, verified dependen
   2. Explicit `ensure_allowed_window(&webview, &[...])` runtime checks in `src-tauri/src/commands.rs`.
 
 ### 8. Remaining M1 Hardware Spikes (Scheduled in Wave 1a / Milestone D & E)
-- WebView2 `getUserMedia` camera permission handling, background anti-throttling flags on tiny shown `vision` window, `WS_EX_NOACTIVATE`/`WS_EX_TRANSPARENT` click-through verification on Windows 10/11, and empirical 478-landmark probe verification (`tools/landmark_probe`) remain to be verified against live camera/desktop in Wave 1a.
+- WebView2 `getUserMedia` camera permission handling, background anti-throttling flags on tiny shown `vision` window, `WS_EX_NOACTIVATE`/`WS_EX_TRANSPARENT` click-through verification on Windows 10/11, and empirical 478-landmark probe verification (`tools/landmark_probe`) remain to be verified against live camera/desktop in Wave 1a/1c.
+
+---
+
+## 2026-12-05 — Wave 1a: Windows Runtime & Platform Implementation Notes
+
+### 9. `windows 0.61.3` Win32 Wrapper & Non-Blocking Hook Channel Findings
+- **Window Proc Trampolines:** In `windows 0.61.3`, `DefWindowProcW` is a safe Rust wrapper rather than an `extern "system" fn`, so `WNDCLASSEXW::lpfnWndProc` uses thin `unsafe extern "system" fn` trampolines in `rawinput.rs`.
+- **Non-Blocking Low-Level Hooks (`hooks.rs`):** `gazedesk-platform` stays dependency-lean using `std::sync::mpsc::sync_channel::try_send` paired with atomic `SwallowRules` so `WH_KEYBOARD_LL`/`WH_MOUSE_LL` callbacks never allocate or block.
+- **Non-Interactive Session Behavior (`tests/windows_platform.rs`, `capture.rs`):** On locked or headless test sessions without an interactive desktop, `GetCursorPos` and `BitBlt(GetDC(None), ...)` can return `ERROR_ACCESS_DENIED` (`0x80070005`) or `ERROR_INVALID_HANDLE` (`0x80070006`). `capture.rs` falls back from `SRCCOPY | CAPTUREBLT` to `SRCCOPY`, and `windows_platform.rs` handles session-detached errors cleanly while verifying full success paths when an interactive desktop is attached.
+- **Session-Lock Notification (`WTSRegisterSessionNotification`):** `src-tauri/Cargo.toml` does not enable `Win32_System_RemoteDesktop` in `windows` features; deferred `WTSRegisterSessionNotification` wiring unless that feature is added, while preserving panic hotkey, watchdog, off-screen auto-pause, and exit `ReleaseAll` guarantees.
+- **Missing Model Resilience (`landmarker.ts`):** When `public/models/face_landmarker.task` is absent (or served as `text/html` SPA fallback in Vite dev/preview), `landmarker.ts` emits `CameraEvent { kind: "modelMissing" }` cleanly so offline builds and tests pass without needing the 4 MB model binary committed.

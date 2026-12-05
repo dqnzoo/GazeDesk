@@ -1,8 +1,8 @@
 # GazeDesk Implementation Progress (`PROGRESS.md`)
 
 **Project Root:** `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk`
-**Last Updated:** 2026-12-04
-**Current Phase:** Wave 0 Complete -> Ready for Wave 1a (Milestones A, D, E)
+**Last Updated:** 2026-12-05
+**Current Phase:** Wave 1a Complete (Milestones A, D, E) -> Ready for Wave 1b (Milestone B)
 
 ---
 
@@ -15,19 +15,19 @@
 - [x] **`gazedesk-platform` & `gazedesk-sim`:** Compilable trait stubs (`injector`, `uia`, `rawinput`, `hooks`, `hotkeys`, `dpi` with `PerMonitorV2`, `screens` with virtual desktop metrics, `window_styles`, `capture`, `timer` RAII guard) + `gazedesk-sim` generator/recorder/runner and Criterion `pipeline` bench stub.
 - [x] **`src-tauri`:** `tauri.conf.json` (WebView2 CSP, `main` + tiny `vision` windows), `build.rs` (`AppManifest`), 7 role-scoped `capabilities/*.json`, `commands.rs` (`webview.label()` allowlists + `ingest_frame` raw binary body), `state.rs`, `windows.rs`, `tray.rs`, `profiles.rs`, panic/exit `ReleaseAll` guards, `SetProcessDpiAwarenessContext` at startup.
 - [x] **Frontend (`src/`):** `lib/{schemas.ts, ipc.ts, stores.ts, theme.ts}`, `vision/{camera.ts, landmarker.ts, frame_codec.ts, watchdog.ts}`, `windows/{main, vision, calibration, overlay, selector, keyboard, magnifier}/*`, `assets/words.txt`, `public/mediapipe/` WASM runtime copied locally, and Vitest `frame_codec` + `ConfigSchema` tests.
-- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (8 Rust unit tests + 3 Vitest tests + `cargo fmt` + `cargo clippy -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
+- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (24 Rust tests across workspace + 20 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
+
+### Wave 1a — Parallel Core Vision, Windows Runtime, and UI Implementation
+- [x] **Milestone A (`gazedesk-core` Vision, Features, Blinks, Calibration, Model, Adaptation, Filtering):**
+  - Implemented `features.rs` (4x4 decomposition + PnP fallback, rotated iris offset, EAR, invalid-eye fallback, 15-element feature vector, quality diagnostics), `blink.rs` (10 s rolling median baseline, hysteresis 0.60/0.75, natural/long/double/wink + 500 ms gaze ring buffer latch), `calibration.rs` (4/9/13-pt patterns, 2.5 MAD outlier filter, 5-pt seeded validation + regional heatmap, quick 1-pt bias), `model.rs` (`GazeModel` + LOOCV across Ridge poly-2, Interaction Ridge, RBF Kernel Ridge, Mahalanobis confidence, JSON round-trip), `adapt.rs` (200-sample buffer, >= 60 s guarded refit <= 10% degradation, drift detector), `filters.rs` (`OneEuro` + deadzone), `fixation.rs` (I-DT), and 6 integration tests in `crates/gazedesk-core/tests/vision_pipeline.rs`.
+- [x] **Milestone D (`gazedesk-platform` & `src-tauri` Windows Runtime):**
+  - Implemented `injector.rs` (`SendInput` virtual desktop 0..65535 + negative coords, `dwExtraInfo`, `Drop -> ReleaseAll`), `uia.rs` (STA COM UIA worker, depth 8 / 1500 nodes, 120 ms budget, 200 ms cache, `browser_a11y_empty`), `rawinput.rs` (device IDs + switch capture), `hooks.rs` (`WH_KEYBOARD_LL`/`WH_MOUSE_LL` bounded non-blocking channel), `hotkeys.rs` (`RegisterHotKey` panic thread), `dpi.rs`, `screens.rs`, `window_styles.rs`, `capture.rs` (`BitBlt` + `WDA_EXCLUDEFROMCAPTURE`), `timer.rs` (`timeBeginPeriod(1)`), 6 `#[cfg(windows)]` integration tests in `crates/gazedesk-platform/tests/windows_platform.rs`, and full `src-tauri` 60 Hz runtime (`commands.rs` allowlists, `windows.rs`, `tray.rs`, `profiles.rs`, panic/exit `ReleaseAll`, watchdog reload).
+- [x] **Milestone E (React/TS Vision & UI Windows):**
+  - Completed `src/lib/{schemas, ipc, stores, theme}.ts`, `src/vision/{camera, landmarker, frame_codec, watchdog}.ts`, `src/assets/words.txt`, all 7 windows (`main` w/ Setup Coach / Calibration Heatmap / Bindings Editor / Profiles, `vision`, `calibration`, click-through `overlay`, `selector` w/ radial menu, `keyboard` w/ 5-word prediction & 500 ms dwell fill, `magnifier` lens), and 20 passing Vitest tests across `src/__tests__/`.
 
 ---
 
 ## Pending (By Wave & Milestone)
-
-### Wave 1a (Parallel: Milestones A, D, E)
-- [ ] **Milestone A (`gazedesk-core` Vision, Features, Blinks, Calibration, Model, Adaptation, Filtering):**
-  - Implement `features.rs`, `blink.rs`, `calibration.rs`, `model.rs`, `adapt.rs`, `filters.rs`, `fixation.rs` + `crates/gazedesk-core/tests/vision_pipeline.rs`.
-- [ ] **Milestone D (`gazedesk-platform` & `src-tauri` Windows Runtime):**
-  - Implement Win32 `SendInput`, STA UIA worker + cache, Raw Input device IDs & switch capture, `WH_KEYBOARD_LL`/`WH_MOUSE_LL` hooks, dedicated `RegisterHotKey` panic thread, `SetWindowLongPtrW`, `BitBlt` capture, 60 Hz engine thread, watchdog reload, and `crates/gazedesk-platform/tests/windows_platform.rs`.
-- [ ] **Milestone E (React/TS Vision & UI Windows):**
-  - Complete `camera.ts` retry & `landmarker.ts` preview relay, full `main` Setup Coach / Calibration Heatmap / Bindings Editor / Profile Manager, `calibration`, `overlay`, `selector` (radial menu + switch highlight), `keyboard` (prediction + 500 ms dwell fill), `magnifier`, and Vitest suites in `src/__tests__/`.
 
 ### Wave 1b (Sequential after Milestone A)
 - [ ] **Milestone B (`gazedesk-core` Interaction Engine, Switches, Safety, Snapping, Keyboard Prediction):**
