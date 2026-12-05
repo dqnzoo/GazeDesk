@@ -2,7 +2,7 @@
 
 **Project Root:** `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk`
 **Last Updated:** 2026-12-05
-**Current Phase:** Wave 1a Complete (Milestones A, D, E) -> Ready for Wave 1b (Milestone B)
+**Current Phase:** Wave 1b Complete (Milestone B) -> Ready for Wave 1c (Milestone C)
 
 ---
 
@@ -15,7 +15,7 @@
 - [x] **`gazedesk-platform` & `gazedesk-sim`:** Compilable trait stubs (`injector`, `uia`, `rawinput`, `hooks`, `hotkeys`, `dpi` with `PerMonitorV2`, `screens` with virtual desktop metrics, `window_styles`, `capture`, `timer` RAII guard) + `gazedesk-sim` generator/recorder/runner and Criterion `pipeline` bench stub.
 - [x] **`src-tauri`:** `tauri.conf.json` (WebView2 CSP, `main` + tiny `vision` windows), `build.rs` (`AppManifest`), 7 role-scoped `capabilities/*.json`, `commands.rs` (`webview.label()` allowlists + `ingest_frame` raw binary body), `state.rs`, `windows.rs`, `tray.rs`, `profiles.rs`, panic/exit `ReleaseAll` guards, `SetProcessDpiAwarenessContext` at startup.
 - [x] **Frontend (`src/`):** `lib/{schemas.ts, ipc.ts, stores.ts, theme.ts}`, `vision/{camera.ts, landmarker.ts, frame_codec.ts, watchdog.ts}`, `windows/{main, vision, calibration, overlay, selector, keyboard, magnifier}/*`, `assets/words.txt`, `public/mediapipe/` WASM runtime copied locally, and Vitest `frame_codec` + `ConfigSchema` tests.
-- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (24 Rust tests across workspace + 20 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
+- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (32 Rust tests across workspace + 20 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
 
 ### Wave 1a — Parallel Core Vision, Windows Runtime, and UI Implementation
 - [x] **Milestone A (`gazedesk-core` Vision, Features, Blinks, Calibration, Model, Adaptation, Filtering):**
@@ -25,13 +25,13 @@
 - [x] **Milestone E (React/TS Vision & UI Windows):**
   - Completed `src/lib/{schemas, ipc, stores, theme}.ts`, `src/vision/{camera, landmarker, frame_codec, watchdog}.ts`, `src/assets/words.txt`, all 7 windows (`main` w/ Setup Coach / Calibration Heatmap / Bindings Editor / Profiles, `vision`, `calibration`, click-through `overlay`, `selector` w/ radial menu, `keyboard` w/ 5-word prediction & 500 ms dwell fill, `magnifier` lens), and 20 passing Vitest tests across `src/__tests__/`.
 
+### Wave 1b — Interaction Engine, Switches, Safety, Snapping & Keyboard Prediction
+- [x] **Milestone B (`gazedesk-core` Interaction Engine, Switches, Safety, Snapping, Keyboard Prediction):**
+  - Implemented `dwell.rs` (`Idle->Armed->Dwelling->Fire->Cooldown`, 30 s dwell drag, top/bottom third gaze scroll, 600 ms blink suppression), `modes.rs` (one-shot vs locked, 1500 ms radial menu, switch menu nav), `switches.rs` (4 presets, 6 gestures, auto-repeat ignore, `GetDoubleClickTime` latch, 500 ms ring buffer 100 ms pre-press latch, `maxHoldS` auto-release, 2 s `AB` chord), `safety.rs` (`<= 3 clicks/s` rate limit, risky target two-step confirmation, action sanitization), `snap.rs` (fixation-only scorer + `1.5x` sticky hysteresis), `keyboard_predict.rs` (`words.txt` + bigrams + user-learned top-5), `engine.rs` (full 60 Hz tick loop, physical mouse 2 s freeze, low confidence freeze, watchdog, off-screen auto-pause, magnifier un-projection, `undo_last`), and 8 tests including `proptest` invariants in `crates/gazedesk-core/tests/interaction_safety.rs`.
+
 ---
 
 ## Pending (By Wave & Milestone)
-
-### Wave 1b (Sequential after Milestone A)
-- [ ] **Milestone B (`gazedesk-core` Interaction Engine, Switches, Safety, Snapping, Keyboard Prediction):**
-  - Implement `engine.rs`, `dwell.rs`, `modes.rs`, `switches.rs`, `safety.rs`, `snap.rs`, `keyboard_predict.rs` + `proptest` safety invariants in `crates/gazedesk-core/tests/interaction_safety.rs`.
 
 ### Wave 1c (Sequential after Wave 1a + 1b)
 - [ ] **Milestone C (`gazedesk-sim`, `tests/replay`, `tools/landmark_probe`):**
