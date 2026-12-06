@@ -1,24 +1,58 @@
 {
   "name": "gazedesk",
   "version": "0.1.0",
+  "description": "Local-only eye gaze and adaptive switch desktop mouse controller",
+  "author": "GazeDesk",
   "private": true,
   "type": "module",
+  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:native": "node tools/build-native.mjs",
+    "build:electron": "node tools/build-electron.mjs",
+    "build:all": "pnpm.cmd run build && node tools/build-native.mjs && node tools/build-electron.mjs",
+    "start": "pnpm.cmd run build:all && node tools/start-electron.mjs",
+    "package:win": "pnpm.cmd run build:all && electron-builder --win nsis msi",
     "test": "vitest run",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "setup:mediapipe": "node tools/copy-mediapipe-wasm.mjs",
     "check": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.22-rc.20250304",
-    "@tauri-apps/api": "^2.13.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.24.2",
     "zustand": "^5.0.3"
+  },
+  "build": {
+    "appId": "com.gazedesk.app",
+    "productName": "GazeDesk",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "dist-electron/native/**/*",
+      "dist-electron/icons/**/*"
+    ],
+    "win": {
+      "icon": "electron/icons/icon.ico",
+      "target": [
+        "nsis",
+        "msi"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
@@ -28,6 +62,8 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.22.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "jsdom": "^26.0.0",

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { invoke } from '@tauri-apps/api/core';
 import { DEFAULT_CONFIG, DEFAULT_ENGINE_STATE, type EngineState } from '../lib/schemas';
 import { useGazeDeskStore } from '../lib/stores';
 import { CalibrationApp } from '../windows/calibration/App';
@@ -11,60 +10,31 @@ import { MainApp } from '../windows/main/App';
 import { OverlayApp } from '../windows/overlay/App';
 import { SelectorApp } from '../windows/selector/App';
 
-type ListenHandler = (event: { payload: unknown }) => void;
+type ListenHandler = (payload: unknown) => void;
 const listeners = new Map<string, ListenHandler>();
 
 let mockWindowPos = { x: 0, y: 0 };
 let mockScaleFactor = 1;
-let onMovedHandler: ((event: { payload: { x: number; y: number } }) => void) | null = null;
-let onScaleChangedHandler: ((event: { payload: { scaleFactor: number } }) => void) | null = null;
+let onMovedHandler: ((pos: { x: number; y: number }) => void) | null = null;
+let onScaleChangedHandler: ((data: { scaleFactor: number }) => void) | null = null;
 
-vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: vi.fn(() => ({
-    innerPosition: vi.fn(() => Promise.resolve(mockWindowPos)),
-    scaleFactor: vi.fn(() => Promise.resolve(mockScaleFactor)),
-    onMoved: vi.fn((cb: (event: { payload: { x: number; y: number } }) => void) => {
-      onMovedHandler = cb;
-      return Promise.resolve(() => {
-        onMovedHandler = null;
-      });
-    }),
-    onScaleChanged: vi.fn((cb: (event: { payload: { scaleFactor: number } }) => void) => {
-      onScaleChangedHandler = cb;
-      return Promise.resolve(() => {
-        onScaleChangedHandler = null;
-      });
-    }),
-  })),
-}));
-
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn((cmd: string) => {
-    if (cmd === 'get_config') return Promise.resolve(DEFAULT_CONFIG);
-    if (cmd === 'list_profiles') {
-      return Promise.resolve([
-        {
-          name: 'default',
-          calibratedAt: '2026-12-05T10:00:00Z',
-          medianErrorPx: 18.4,
-          layoutMismatch: true,
-          active: true,
-        },
-      ]);
-    }
-    if (cmd === 'save_config') return Promise.resolve([]);
-    return Promise.resolve(undefined);
-  }),
-}));
-
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn((eventName: string, cb: ListenHandler) => {
-    listeners.set(eventName, cb);
-    return Promise.resolve(() => {
-      listeners.delete(eventName);
-    });
-  }),
-}));
+const invoke = vi.fn((cmd: string) => {
+  if (cmd === 'get_config') return Promise.resolve(DEFAULT_CONFIG);
+  if (cmd === 'get_engine_state') return Promise.resolve(DEFAULT_ENGINE_STATE);
+  if (cmd === 'list_profiles') {
+    return Promise.resolve([
+      {
+        name: 'default',
+        calibratedAt: '2026-12-05T10:00:00Z',
+        medianErrorPx: 18.4,
+        layoutMismatch: true,
+        active: true,
+      },
+    ]);
+  }
+  if (cmd === 'save_config') return Promise.resolve([]);
+  return Promise.resolve(undefined);
+});
 
 function resetStore(overrides: Partial<EngineState> = {}) {
   useGazeDeskStore.setState({
@@ -88,10 +58,39 @@ beforeEach(() => {
   onMovedHandler = null;
   onScaleChangedHandler = null;
   vi.clearAllMocks();
+  window.gazedesk = {
+    ingestFrameBytes: vi.fn(),
+    invoke: invoke as unknown as <T = unknown>(command: string, payload?: unknown) => Promise<T>,
+    on: (eventName: string, cb: ListenHandler) => {
+      listeners.set(eventName, cb);
+      return () => {
+        listeners.delete(eventName);
+      };
+    },
+    getWindowMetrics: () =>
+      Promise.resolve({
+        originX: mockWindowPos.x,
+        originY: mockWindowPos.y,
+        scaleFactor: mockScaleFactor,
+      }),
+    onWindowMoved: (cb) => {
+      onMovedHandler = cb;
+      return () => {
+        onMovedHandler = null;
+      };
+    },
+    onWindowScaleChanged: (cb) => {
+      onScaleChangedHandler = cb;
+      return () => {
+        onScaleChangedHandler = null;
+      };
+    },
+  };
   resetStore();
 });
 
 afterEach(() => {
+  delete window.gazedesk;
   cleanup();
 });
 
@@ -218,14 +217,12 @@ describe('Window UI components from mocked EngineState / IPC', () => {
     expect(invoke).toHaveBeenCalledWith('cancel_calibration');
 
     listeners.get('calibration_result')?.({
-      payload: {
-        medianErrorPx: 22.5,
-        rating: 'good',
-        modelKind: 'RidgePoly2',
-        regions: [{ region: 'center', medianErrorPx: 18.0, rating: 'good' }],
-        passed: true,
-        message: 'Calibration passed.',
-      },
+      medianErrorPx: 22.5,
+      rating: 'good',
+      modelKind: 'RidgePoly2',
+      regions: [{ region: 'center', medianErrorPx: 18.0, rating: 'good' }],
+      passed: true,
+      message: 'Calibration passed.',
     });
 
     expect(await screen.findByTestId('calibration-summary')).toBeTruthy();
@@ -276,8 +273,8 @@ describe('Window UI components from mocked EngineState / IPC', () => {
     expect(snap.style.height).toBe('40px');
 
     // Verify dynamic window move and scale change updates
-    onMovedHandler?.({ payload: { x: -1620, y: 120 } });
-    onScaleChangedHandler?.({ payload: { scaleFactor: 2 } });
+    onMovedHandler?.({ x: -1620, y: 120 });
+    onScaleChangedHandler?.({ scaleFactor: 2 });
 
     await waitFor(() => {
       const cursor = screen.getByTestId('gaze-cursor');
@@ -293,14 +290,12 @@ describe('Window UI components from mocked EngineState / IPC', () => {
     render(<CalibrationApp />);
 
     listeners.get('calibration_point')?.({
-      payload: {
-        index: 0,
-        total: 9,
-        x: -960,
-        y: 540,
-        phase: 'collect',
-        progress: 0.5,
-      },
+      index: 0,
+      total: 9,
+      x: -960,
+      y: 540,
+      phase: 'collect',
+      progress: 0.5,
     });
 
     await waitFor(() => {
@@ -310,14 +305,12 @@ describe('Window UI components from mocked EngineState / IPC', () => {
     });
 
     listeners.get('calibration_result')?.({
-      payload: {
-        medianErrorPx: Number.NaN,
-        rating: 'poor',
-        modelKind: 'None',
-        regions: [{ region: 'center', medianErrorPx: Number.POSITIVE_INFINITY, rating: 'poor' }],
-        passed: false,
-        message: 'Calibration failed: insufficient valid points.',
-      },
+      medianErrorPx: Number.NaN,
+      rating: 'poor',
+      modelKind: 'None',
+      regions: [{ region: 'center', medianErrorPx: Number.POSITIVE_INFINITY, rating: 'poor' }],
+      passed: false,
+      message: 'Calibration failed: insufficient valid points.',
     });
 
     const summary = await screen.findByTestId('calibration-summary');

@@ -41,6 +41,7 @@ if ($coreTree -match '(?m)\b(tauri|windows)\b') {
 }
 
 Invoke-Step "pnpm.cmd exec tsc --noEmit" { pnpm.cmd exec tsc --noEmit }
+Invoke-Step "pnpm.cmd exec tsc -p electron/tsconfig.json --noEmit" { pnpm.cmd exec tsc -p electron/tsconfig.json --noEmit }
 Invoke-Step "pnpm.cmd exec eslint ." { pnpm.cmd exec eslint . }
 Invoke-Step "pnpm.cmd exec vitest run" { pnpm.cmd exec vitest run }
 Invoke-Step "pnpm.cmd run build" { pnpm.cmd run build }
@@ -53,6 +54,9 @@ if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {
 } else {
     Invoke-Step "cargo test --workspace" { cargo test --workspace }
 }
+
+Invoke-Step "node tools/build-native.mjs" { node tools/build-native.mjs }
+Invoke-Step "node tools/build-electron.mjs" { node tools/build-electron.mjs }
 
 if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
     Invoke-Step "cargo deny check" { cargo deny check }

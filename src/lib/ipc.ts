@@ -1,5 +1,3 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   CalibrationPointEvent,
   CalibrationResult,
@@ -18,145 +16,206 @@ import type {
   VisionPreviewFrame,
 } from './schemas';
 
-export function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export type UnlistenFn = () => void;
+
+export interface WindowMetrics {
+  originX: number;
+  originY: number;
+  scaleFactor: number;
+}
+
+export interface GazedeskElectronBridge {
+  ingestFrameBytes: (bytes: Uint8Array) => void;
+  invoke: <T = unknown>(command: string, payload?: unknown) => Promise<T>;
+  on: (event: string, callback: (payload: unknown) => void) => UnlistenFn;
+  getWindowMetrics: () => Promise<WindowMetrics>;
+  onWindowMoved: (callback: (pos: { x: number; y: number }) => void) => UnlistenFn;
+  onWindowScaleChanged: (callback: (data: { scaleFactor: number }) => void) => UnlistenFn;
+}
+
+declare global {
+  interface Window {
+    gazedesk?: GazedeskElectronBridge;
+  }
+}
+
+export function isDesktopRuntime(): boolean {
+  return typeof window !== 'undefined' && typeof window.gazedesk !== 'undefined';
+}
+
+function getBridge(): GazedeskElectronBridge {
+  if (typeof window === 'undefined' || !window.gazedesk) {
+    throw new Error('GazeDesk Electron bridge is not available in this context');
+  }
+  return window.gazedesk;
+}
+
+async function invokeCommand<T>(command: string, payload?: unknown): Promise<T> {
+  const bridge = getBridge();
+  return payload === undefined ? bridge.invoke<T>(command) : bridge.invoke<T>(command, payload);
+}
+
+function listenEvent<T>(eventName: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  if (typeof window === 'undefined' || !window.gazedesk) {
+    return Promise.resolve(() => undefined);
+  }
+  const unsub = window.gazedesk.on(eventName, (payload) => cb(payload as T));
+  return Promise.resolve(unsub);
+}
+
+export async function getWindowMetrics(): Promise<WindowMetrics> {
+  return getBridge().getWindowMetrics();
+}
+
+export function onWindowMoved(cb: (pos: { x: number; y: number }) => void): UnlistenFn {
+  if (typeof window === 'undefined' || !window.gazedesk) {
+    return () => undefined;
+  }
+  return window.gazedesk.onWindowMoved(cb);
+}
+
+export function onWindowScaleChanged(cb: (data: { scaleFactor: number }) => void): UnlistenFn {
+  if (typeof window === 'undefined' || !window.gazedesk) {
+    return () => undefined;
+  }
+  return window.gazedesk.onWindowScaleChanged(cb);
 }
 
 export async function ingestFrameBytes(bytes: Uint8Array): Promise<void> {
-  await invoke('ingest_frame', bytes);
+  getBridge().ingestFrameBytes(bytes);
 }
 
 export async function reportCameraEvent(event: CameraEvent): Promise<void> {
-  await invoke('report_camera_event', { event });
+  await invokeCommand('report_camera_event', { event });
 }
 
 export async function sendPreviewFrame(frame: VisionPreviewFrame): Promise<void> {
-  await invoke('send_preview_frame', { frame });
+  await invokeCommand('send_preview_frame', { frame });
 }
 
 export async function getConfig(): Promise<Config> {
-  return invoke<Config>('get_config');
+  return invokeCommand<Config>('get_config');
 }
 
 export async function getEngineState(): Promise<EngineState> {
-  return invoke<EngineState>('get_engine_state');
+  return invokeCommand<EngineState>('get_engine_state');
 }
 
 export async function saveConfig(config: Config): Promise<ConfigWarning[]> {
-  return invoke<ConfigWarning[]>('save_config', { config });
+  return invokeCommand<ConfigWarning[]>('save_config', { config });
 }
 
 export async function listProfiles(): Promise<ProfileInfo[]> {
-  return invoke<ProfileInfo[]>('list_profiles');
+  return invokeCommand<ProfileInfo[]>('list_profiles');
 }
 
 export async function selectProfile(name: string): Promise<ProfileInfo> {
-  return invoke<ProfileInfo>('select_profile', { name });
+  return invokeCommand<ProfileInfo>('select_profile', { name });
 }
 
 export async function deleteProfile(name: string): Promise<void> {
-  await invoke('delete_profile', { name });
+  await invokeCommand('delete_profile', { name });
 }
 
 export async function setPreviewActive(active: boolean): Promise<void> {
-  await invoke('set_preview_active', { active });
+  await invokeCommand('set_preview_active', { active });
 }
 
 export async function startSwitchCapture(): Promise<void> {
-  await invoke('start_switch_capture');
+  await invokeCommand('start_switch_capture');
 }
 
 export async function cancelSwitchCapture(): Promise<void> {
-  await invoke('cancel_switch_capture');
+  await invokeCommand('cancel_switch_capture');
 }
 
 export async function startCalibration(
   monitorId?: string,
   points?: number,
 ): Promise<CalibrationPointEvent> {
-  return invoke<CalibrationPointEvent>('start_calibration', { monitorId, points });
+  return invokeCommand<CalibrationPointEvent>('start_calibration', { monitorId, points });
 }
 
 export async function cancelCalibration(): Promise<void> {
-  await invoke('cancel_calibration');
+  await invokeCommand('cancel_calibration');
 }
 
 export async function quickCorrection(): Promise<CalibrationPointEvent> {
-  return invoke<CalibrationPointEvent>('quick_correction');
+  return invokeCommand<CalibrationPointEvent>('quick_correction');
 }
 
 export async function setMode(mode: InteractionMode, locked: boolean): Promise<void> {
-  await invoke('set_mode', { mode, locked });
+  await invokeCommand('set_mode', { mode, locked });
 }
 
 export async function selectorChoose(choice: SelectorChoice): Promise<void> {
-  await invoke('selector_choose', { choice });
+  await invokeCommand('selector_choose', { choice });
 }
 
 export async function keyboardKey(payload: KeyboardKeyPayload): Promise<void> {
-  await invoke('keyboard_key', { payload });
+  await invokeCommand('keyboard_key', { payload });
 }
 
 export async function pauseEngine(): Promise<void> {
-  await invoke('pause');
+  await invokeCommand('pause');
 }
 
 export async function resumeEngine(): Promise<void> {
-  await invoke('resume');
+  await invokeCommand('resume');
 }
 
 export async function quitApp(): Promise<void> {
-  await invoke('quit_app');
+  await invokeCommand('quit_app');
 }
 
 export async function confirmRisky(accepted: boolean): Promise<void> {
-  await invoke('confirm_risky', { accepted });
+  await invokeCommand('confirm_risky', { accepted });
 }
 
 export async function magnifierClick(x: number, y: number): Promise<void> {
-  await invoke('magnifier_click', { x, y });
+  await invokeCommand('magnifier_click', { x, y });
 }
 
 export async function magnifierDismiss(): Promise<void> {
-  await invoke('magnifier_dismiss');
+  await invokeCommand('magnifier_dismiss');
 }
 
 export function onEngineState(cb: (state: EngineState) => void): Promise<UnlistenFn> {
-  return listen<EngineState>('engine_state', (ev) => cb(ev.payload));
+  return listenEvent<EngineState>('engine_state', cb);
 }
 
 export function onCalibrationPoint(cb: (ev: CalibrationPointEvent) => void): Promise<UnlistenFn> {
-  return listen<CalibrationPointEvent>('calibration_point', (ev) => cb(ev.payload));
+  return listenEvent<CalibrationPointEvent>('calibration_point', cb);
 }
 
 export function onCalibrationResult(cb: (ev: CalibrationResult) => void): Promise<UnlistenFn> {
-  return listen<CalibrationResult>('calibration_result', (ev) => cb(ev.payload));
+  return listenEvent<CalibrationResult>('calibration_result', cb);
 }
 
 export function onTrackingQuality(cb: (ev: TrackingQualityEvent) => void): Promise<UnlistenFn> {
-  return listen<TrackingQualityEvent>('tracking_quality', (ev) => cb(ev.payload));
+  return listenEvent<TrackingQualityEvent>('tracking_quality', cb);
 }
 
 export function onVisionPreview(cb: (ev: VisionPreviewFrame) => void): Promise<UnlistenFn> {
-  return listen<VisionPreviewFrame>('vision_preview', (ev) => cb(ev.payload));
+  return listenEvent<VisionPreviewFrame>('vision_preview', cb);
 }
 
 export function onPreviewActive(cb: (active: boolean) => void): Promise<UnlistenFn> {
-  return listen<boolean>('preview_active', (ev) => cb(ev.payload));
+  return listenEvent<boolean>('preview_active', cb);
 }
 
 export function onSwitchCaptured(cb: (ev: SwitchCapturedEvent) => void): Promise<UnlistenFn> {
-  return listen<SwitchCapturedEvent>('switch_captured', (ev) => cb(ev.payload));
+  return listenEvent<SwitchCapturedEvent>('switch_captured', cb);
 }
 
 export function onMagnifierFrame(cb: (ev: MagnifierFrame) => void): Promise<UnlistenFn> {
-  return listen<MagnifierFrame>('magnifier_frame', (ev) => cb(ev.payload));
+  return listenEvent<MagnifierFrame>('magnifier_frame', cb);
 }
 
 export function onSystemAlert(cb: (ev: SystemAlert) => void): Promise<UnlistenFn> {
-  return listen<SystemAlert>('system_alert', (ev) => cb(ev.payload));
+  return listenEvent<SystemAlert>('system_alert', cb);
 }
 
 export function onCameraEvent(cb: (ev: CameraEvent) => void): Promise<UnlistenFn> {
-  return listen<CameraEvent>('camera_event', (ev) => cb(ev.payload));
+  return listenEvent<CameraEvent>('camera_event', cb);
 }

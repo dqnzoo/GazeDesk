@@ -3,7 +3,7 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'target/**', 'node_modules/**', 'public/mediapipe/**', 'src-tauri/**', 'tools/**'] },
+  { ignores: ['dist/**', 'dist-electron/**', 'release/**', 'target/**', 'node_modules/**', 'public/mediapipe/**', 'tools/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

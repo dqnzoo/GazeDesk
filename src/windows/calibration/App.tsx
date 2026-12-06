@@ -1,18 +1,15 @@
 import { useEffect, useState } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   cancelCalibration,
+  getWindowMetrics,
   onCalibrationPoint,
   onCalibrationResult,
+  onWindowMoved,
+  onWindowScaleChanged,
+  type WindowMetrics,
 } from '../../lib/ipc';
 import type { CalibrationPhase, CalibrationPointEvent, CalibrationResult } from '../../lib/schemas';
 import { getAccessibilityTokens, playChime } from '../../lib/theme';
-
-interface WindowMetrics {
-  originX: number;
-  originY: number;
-  scaleFactor: number;
-}
 
 function formatErrorPx(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} px` : 'N/A';
@@ -60,44 +57,31 @@ export function CalibrationApp() {
     let unScale: (() => void) | undefined;
 
     try {
-      const win = getCurrentWindow();
-      void Promise.all([win.innerPosition(), win.scaleFactor()])
-        .then(([pos, scale]) => {
+      void getWindowMetrics()
+        .then((m) => {
           if (!active) return;
           setMetrics({
-            originX: pos.x,
-            originY: pos.y,
-            scaleFactor: scale > 0 ? scale : 1,
+            originX: m.originX,
+            originY: m.originY,
+            scaleFactor: m.scaleFactor > 0 ? m.scaleFactor : 1,
           });
         })
         .catch(() => undefined);
 
-      void win
-        .onMoved(({ payload }) => {
-          if (!active) return;
-          setMetrics((prev) => ({ ...prev, originX: payload.x, originY: payload.y }));
-        })
-        .then((fn) => {
-          if (active) unMoved = fn;
-          else fn();
-        })
-        .catch(() => undefined);
+      unMoved = onWindowMoved((pos) => {
+        if (!active) return;
+        setMetrics((prev) => ({ ...prev, originX: pos.x, originY: pos.y }));
+      });
 
-      void win
-        .onScaleChanged(({ payload }) => {
-          if (!active) return;
-          setMetrics((prev) => ({
-            ...prev,
-            scaleFactor: payload.scaleFactor > 0 ? payload.scaleFactor : 1,
-          }));
-        })
-        .then((fn) => {
-          if (active) unScale = fn;
-          else fn();
-        })
-        .catch(() => undefined);
+      unScale = onWindowScaleChanged((data) => {
+        if (!active) return;
+        setMetrics((prev) => ({
+          ...prev,
+          scaleFactor: data.scaleFactor > 0 ? data.scaleFactor : 1,
+        }));
+      });
     } catch {
-      // Safe fallback in non-Tauri browser/Vitest environments
+      // Safe fallback in non-Electron browser/Vitest environments
     }
 
     return () => {

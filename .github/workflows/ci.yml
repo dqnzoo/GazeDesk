@@ -40,15 +40,18 @@ jobs:
             exit 1
           }
 
-      - name: Frontend typecheck, lint, tests, build
+      - name: Frontend & Electron typecheck, lint, tests, build
         run: |
           pnpm exec tsc --noEmit
+          pnpm exec tsc -p electron/tsconfig.json --noEmit
           pnpm exec eslint .
           pnpm exec vitest run
           pnpm run build
 
-      - name: Rust fmt, clippy, tests
+      - name: Rust fmt, clippy, tests, native addon & Electron main
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+          node tools/build-native.mjs
+          node tools/build-electron.mjs

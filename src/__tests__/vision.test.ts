@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { invoke } from '@tauri-apps/api/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CameraManager } from '../vision/camera';
 import { decodeLandmarkFrame, FRAME_WIRE_LEN, NUM_LANDMARKS } from '../vision/frame_codec';
 import {
@@ -10,11 +9,21 @@ import {
 } from '../vision/landmarker';
 import { VisionWatchdog } from '../vision/watchdog';
 
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn().mockResolvedValue(undefined),
-}));
+const invokeMock = vi.fn().mockResolvedValue(undefined);
+
+beforeEach(() => {
+  window.gazedesk = {
+    ingestFrameBytes: vi.fn(),
+    invoke: invokeMock,
+    on: vi.fn(() => () => undefined),
+    getWindowMetrics: vi.fn().mockResolvedValue({ originX: 0, originY: 0, scaleFactor: 1 }),
+    onWindowMoved: vi.fn(() => () => undefined),
+    onWindowScaleChanged: vi.fn(() => () => undefined),
+  };
+});
 
 afterEach(() => {
+  delete window.gazedesk;
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -121,7 +130,7 @@ describe('Vision loop, watchdog & offline model fallback', () => {
 
     const result = await createLocalFaceLandmarker();
     expect(result).toBeNull();
-    expect(invoke).toHaveBeenCalledWith('report_camera_event', {
+    expect(invokeMock).toHaveBeenCalledWith('report_camera_event', {
       event: expect.objectContaining({ kind: 'modelMissing' }),
     });
 
@@ -135,7 +144,7 @@ describe('Vision loop, watchdog & offline model fallback', () => {
 
     const htmlResult = await createLocalFaceLandmarker();
     expect(htmlResult).toBeNull();
-    expect(invoke).toHaveBeenCalledWith('report_camera_event', {
+    expect(invokeMock).toHaveBeenCalledWith('report_camera_event', {
       event: expect.objectContaining({ kind: 'modelMissing' }),
     });
   });

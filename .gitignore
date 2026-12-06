@@ -1,8 +1,11 @@
 # Build outputs
 /target/
-/src-tauri/target/
 /dist/
+/dist-electron/
 /dist-ssr/
+/release/
+/electron/native/
+*.node
 
 # Dependencies
 /node_modules/
