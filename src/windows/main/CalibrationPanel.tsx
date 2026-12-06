@@ -1,11 +1,13 @@
 import { cancelCalibration, quickCorrection, startCalibration } from '../../lib/ipc';
-import type { CalibrationPointEvent, CalibrationResult } from '../../lib/schemas';
+import type { CalibrationMethod, CalibrationPointEvent, CalibrationResult } from '../../lib/schemas';
 import type { AccessibilityTokens } from '../../lib/theme';
 
 interface CalibrationPanelProps {
   tokens: AccessibilityTokens;
   points: 4 | 9 | 13;
   onChangePoints: (pts: 4 | 9 | 13) => void;
+  mode: CalibrationMethod;
+  onChangeMode: (mode: CalibrationMethod) => void;
   calibrationPoint: CalibrationPointEvent | null;
   calibrationResult: CalibrationResult | null;
 }
@@ -18,6 +20,8 @@ export function CalibrationPanel({
   tokens,
   points,
   onChangePoints,
+  mode,
+  onChangeMode,
   calibrationPoint,
   calibrationResult,
 }: CalibrationPanelProps) {
@@ -36,11 +40,34 @@ export function CalibrationPanel({
         <div>
           <h2 className="text-lg font-bold">Gaze Calibration &amp; Accuracy Heatmap</h2>
           <p className="text-xs" style={{ color: tokens.palette.muted }}>
-            9 points is recommended for everyday precision; 13 points helps wide monitors.
+            Two-Pass Head + Eye blends eye-only gaze (Stage 1) and head-only pointing (Stage 2) for
+            natural head + eye tracking; 9 points is recommended (13 for wide monitors).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center" style={{ gap: tokens.gapPx }}>
+          {([
+            { id: 'head_and_eye', label: 'Two-Pass Head + Eye' },
+            { id: 'eyes_only', label: 'Eyes Only' },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`calib-mode-${opt.id}`}
+              onClick={() => onChangeMode(opt.id)}
+              style={{
+                minWidth: tokens.minTargetPx,
+                minHeight: tokens.minTargetPx,
+                backgroundColor: mode === opt.id ? tokens.palette.accent : tokens.palette.surfaceAlt,
+                color: mode === opt.id ? tokens.palette.accentText : tokens.palette.text,
+                borderColor: tokens.palette.border,
+              }}
+              className="rounded-lg border px-3 text-sm font-semibold"
+            >
+              {opt.label}
+            </button>
+          ))}
+
           {([4, 9, 13] as const).map((cnt) => (
             <button
               key={cnt}
@@ -63,7 +90,7 @@ export function CalibrationPanel({
           <button
             type="button"
             data-testid="start-calibration-btn"
-            onClick={() => void startCalibration(undefined, points)}
+            onClick={() => void startCalibration(undefined, points, mode)}
             style={{
               minWidth: tokens.minTargetPx * 2,
               minHeight: tokens.minTargetPx,
@@ -115,8 +142,15 @@ export function CalibrationPanel({
           className="rounded-lg border p-3 text-sm"
           style={{ backgroundColor: tokens.palette.surfaceAlt, borderColor: tokens.palette.accent }}
         >
-          Calibrating point {calibrationPoint.index + 1} / {calibrationPoint.total} (
-          {calibrationPoint.phase})
+          <div>
+            Calibrating point {calibrationPoint.index + 1} / {calibrationPoint.total} (
+            {calibrationPoint.phase})
+          </div>
+          {calibrationPoint.instruction && (
+            <div className="mt-1 text-xs" style={{ color: tokens.palette.muted }}>
+              {calibrationPoint.instruction}
+            </div>
+          )}
         </div>
       )}
 

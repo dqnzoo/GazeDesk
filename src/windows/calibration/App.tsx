@@ -15,6 +15,13 @@ function formatErrorPx(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} px` : 'N/A';
 }
 
+const STAGE_BADGES: Record<string, string> = {
+  eyes_only: 'EYES ONLY • KEEP HEAD STILL',
+  head_only: 'HEAD ONLY • POINT NOSE TOWARD DOT',
+  validating: 'VALIDATING COMBINED TRACKING',
+  quick_correction: 'QUICK 1-PT CORRECTION',
+};
+
 const PHASE_LABELS: Record<CalibrationPhase, string> = {
   reminder: 'Look at the target dot',
   settle: 'Hold steady...',
@@ -35,7 +42,12 @@ export function CalibrationApp() {
   const tokens = getAccessibilityTokens(false);
 
   useEffect(() => {
+    let lastStage: string | null | undefined = null;
     const unPoint = onCalibrationPoint((ev) => {
+      if (ev.stage && ev.stage !== lastStage && (ev.stage === 'head_only' || ev.stage === 'validating')) {
+        playChime('success', true);
+      }
+      lastStage = ev.stage;
       setPoint(ev);
       if (ev.phase !== 'complete') {
         setResult(null);
@@ -113,6 +125,19 @@ export function CalibrationApp() {
       {/* Top phase bar + Esc cancel */}
       <div className="relative z-10 flex items-center justify-between px-6 py-4">
         <div className="space-y-1">
+          {point && !result && point.stage && STAGE_BADGES[point.stage] && (
+            <div
+              data-testid="calibration-stage-badge"
+              className="inline-block rounded-full px-3 py-0.5 text-xs font-bold tracking-wide"
+              style={{
+                backgroundColor:
+                  point.stage === 'head_only' ? tokens.palette.warn : tokens.palette.accent,
+                color: '#020617',
+              }}
+            >
+              {STAGE_BADGES[point.stage]}
+            </div>
+          )}
           <div className="text-lg font-semibold" data-testid="calibration-phase">
             {result
               ? result.passed
@@ -122,6 +147,11 @@ export function CalibrationApp() {
                 ? PHASE_LABELS[point.phase]
                 : 'Preparing calibration...'}
           </div>
+          {point && !result && point.instruction && (
+            <div className="text-base font-medium" data-testid="calibration-instruction">
+              {point.instruction}
+            </div>
+          )}
           {point && !result && (
             <div className="text-sm" style={{ color: tokens.palette.muted }}>
               Point {point.index + 1} of {point.total} — Press Esc to cancel
@@ -144,6 +174,25 @@ export function CalibrationApp() {
           Cancel (Esc)
         </button>
       </div>
+
+      {/* Stage 2 Transition Banner */}
+      {showDot && point && point.phase === 'reminder' && point.stage === 'head_only' && (
+        <div
+          data-testid="calibration-stage-banner"
+          className="pointer-events-none mx-auto mt-10 max-w-xl rounded-2xl border-2 p-5 text-center shadow-xl"
+          style={{
+            backgroundColor: tokens.palette.surface,
+            borderColor: tokens.palette.warn,
+          }}
+        >
+          <div className="text-sm font-bold uppercase" style={{ color: tokens.palette.warn }}>
+            Stage 2 of 2 — Head Only Sweep
+          </div>
+          <div className="mt-1 text-lg font-bold">
+            Keep your eyes relaxed looking straight ahead, and turn your nose/head toward each dot.
+          </div>
+        </div>
+      )}
 
       {/* Calibration Target Dot with 600 ms shrink animation */}
       {showDot && point && (

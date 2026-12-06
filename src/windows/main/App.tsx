@@ -21,7 +21,7 @@ import {
   resumeEngine,
   saveConfig,
 } from '../../lib/ipc';
-import { DEFAULT_CONFIG, type Config, type ProfileInfo } from '../../lib/schemas';
+import { DEFAULT_CONFIG, type CalibrationMethod, type Config, type ProfileInfo } from '../../lib/schemas';
 import { useGazeDeskStore } from '../../lib/stores';
 import { getAccessibilityTokens } from '../../lib/theme';
 import { CalibrationPanel } from './CalibrationPanel';
@@ -59,6 +59,7 @@ export function MainApp() {
   const [showGuide, setShowGuide] = useState(true);
   const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
   const [calibPointsOverride, setCalibPointsOverride] = useState<4 | 9 | 13 | null>(null);
+  const [calibModeOverride, setCalibModeOverride] = useState<CalibrationMethod | null>(null);
 
   const refreshData = useCallback(async () => {
     const [cfg, profs, eng, cams] = await Promise.all([
@@ -125,6 +126,7 @@ export function MainApp() {
     effectiveConfig.ui.theme,
   );
   const activePoints = calibPointsOverride ?? effectiveConfig.calibration.points;
+  const activeCalibMode = calibModeOverride ?? effectiveConfig.calibration.mode;
 
   return (
     <main
@@ -448,6 +450,8 @@ export function MainApp() {
           tokens={tokens}
           points={activePoints}
           onChangePoints={setCalibPointsOverride}
+          mode={activeCalibMode}
+          onChangeMode={setCalibModeOverride}
           calibrationPoint={calibrationPoint}
           calibrationResult={calibrationResult}
         />

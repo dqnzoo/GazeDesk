@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use gazedesk_core::config::Config;
+use gazedesk_core::config::{CalibrationMethod, Config};
 use gazedesk_core::frame_codec::decode_frame;
 use gazedesk_core::model::model_from_json;
 use gazedesk_core::traits::{InputInjector, ScreenInfo};
@@ -404,6 +404,7 @@ impl NativeGazeDesk {
         &self,
         monitor_id: Option<String>,
         points: Option<u32>,
+        mode: Option<String>,
     ) -> napi::Result<String> {
         let screen = WinScreenInfo::new();
         let target_rect = monitor_id
@@ -417,11 +418,26 @@ impl NativeGazeDesk {
             .unwrap_or_else(|| screen.primary_monitor().rect);
 
         let now = self.state.now_s();
+        let parsed_mode = match mode.as_deref() {
+            Some("head_and_eye") => Some(CalibrationMethod::HeadAndEye),
+            Some("eyes_only") => Some(CalibrationMethod::EyesOnly),
+            Some(other) => {
+                return Err(err_reason(format!(
+                    "unsupported calibration mode '{other}'"
+                )));
+            }
+            None => None,
+        };
         let event = {
             let mut engine = self.state.engine.lock();
-            if let Some(pts) = points {
+            if points.is_some() || parsed_mode.is_some() {
                 let mut cfg = engine.config().clone();
-                cfg.calibration.points = pts as u8;
+                if let Some(pts) = points {
+                    cfg.calibration.points = pts as u8;
+                }
+                if let Some(m) = parsed_mode {
+                    cfg.calibration.mode = m;
+                }
                 cfg.validate().map_err(err_reason)?;
                 engine.update_config(cfg);
             }

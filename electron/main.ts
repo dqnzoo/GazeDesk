@@ -55,7 +55,7 @@ interface NativeGazeDeskInstance {
   setPreviewActive(active: boolean): void;
   startSwitchCapture(): void;
   cancelSwitchCapture(): void;
-  startCalibrationJson(monitorId: string | null, points: number | null): string;
+  startCalibrationJson(monitorId: string | null, points: number | null, mode?: string | null): string;
   cancelCalibration(): void;
   quickCorrectionJson(): string;
   setMode(modeJson: string, locked: boolean): void;
@@ -894,6 +894,7 @@ function setupIpc(): void {
           engine.startCalibrationJson(
             typeof payload?.monitorId === 'string' ? payload.monitorId : null,
             typeof payload?.points === 'number' ? payload.points : null,
+            typeof payload?.mode === 'string' ? payload.mode : null,
           ),
         );
       case 'cancel_calibration':

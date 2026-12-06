@@ -1,4 +1,5 @@
 import type {
+  CalibrationMethod,
   CalibrationPointEvent,
   CalibrationResult,
   CameraDeviceInfo,
@@ -149,8 +150,9 @@ export async function cancelSwitchCapture(): Promise<void> {
 export async function startCalibration(
   monitorId?: string,
   points?: number,
+  mode?: CalibrationMethod,
 ): Promise<CalibrationPointEvent> {
-  return invokeCommand<CalibrationPointEvent>('start_calibration', { monitorId, points });
+  return invokeCommand<CalibrationPointEvent>('start_calibration', { monitorId, points, mode });
 }
 
 export async function cancelCalibration(): Promise<void> {

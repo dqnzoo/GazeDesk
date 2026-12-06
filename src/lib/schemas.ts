@@ -51,6 +51,8 @@ export const EngineStateSchema = z.object({
   lastError: z.string().nullable(),
 });
 
+export const CalibrationMethodSchema = z.enum(['head_and_eye', 'eyes_only']);
+
 export const CalibrationPhaseSchema = z.enum([
   'reminder',
   'settle',
@@ -67,6 +69,8 @@ export const CalibrationPointEventSchema = z.object({
   y: z.number().int(),
   phase: CalibrationPhaseSchema,
   progress: z.number(),
+  stage: z.string().nullable().optional(),
+  instruction: z.string().nullable().optional(),
 });
 
 export const RegionAccuracySchema = z.object({
@@ -232,6 +236,7 @@ export const ConfigSchema = z
       fps: z.number().int().positive(),
     }),
     calibration: z.object({
+      mode: CalibrationMethodSchema.default('head_and_eye'),
       points: z.union([z.literal(4), z.literal(9), z.literal(13)]),
       settleMs: z.number().int().nonnegative(),
       collectMs: z.number().int().positive(),
@@ -340,6 +345,7 @@ export type MouseButton = z.infer<typeof MouseButtonSchema>;
 export type CursorMode = z.infer<typeof CursorModeSchema>;
 export type DwellPhase = z.infer<typeof DwellPhaseSchema>;
 export type FreezeReason = z.infer<typeof FreezeReasonSchema>;
+export type CalibrationMethod = z.infer<typeof CalibrationMethodSchema>;
 export type CalibrationPhase = z.infer<typeof CalibrationPhaseSchema>;
 export type RegionAccuracy = z.infer<typeof RegionAccuracySchema>;
 export type CameraEventKind = z.infer<typeof CameraEventKindSchema>;
@@ -400,7 +406,13 @@ export const DEFAULT_ENGINE_STATE: EngineState = {
 export const DEFAULT_CONFIG: Config = {
   profile: 'default',
   camera: { deviceId: null, width: 1280, height: 720, fps: 30 },
-  calibration: { points: 9, settleMs: 350, collectMs: 900, displayLatencyMs: 50 },
+  calibration: {
+    mode: 'head_and_eye',
+    points: 9,
+    settleMs: 350,
+    collectMs: 900,
+    displayLatencyMs: 50,
+  },
   filter: { mincutoff: 0.8, beta: 0.01, deadzonePx: 8 },
   fixation: { minMs: 150, dispersionPx: 60 },
   click: {
