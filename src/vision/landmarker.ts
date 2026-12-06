@@ -248,7 +248,7 @@ export function startVisionLoop(
           landmarks,
           transform,
         });
-        void ingest(bytes);
+        void ingest(bytes).catch(() => undefined);
         faceBox = computeFaceBoundingBox(face);
       } else {
         const bytes = encodeLandmarkFrame({
@@ -257,7 +257,7 @@ export function startVisionLoop(
           landmarks: new Float32Array(0),
           transform: null,
         });
-        void ingest(bytes);
+        void ingest(bytes).catch(() => undefined);
       }
 
       const tickNow = nowMs();
@@ -267,7 +267,7 @@ export function startVisionLoop(
         const preview = encodePreview(video, faceBox);
         if (preview) {
           lastPreviewSentMs = tickNow;
-          void sendPreview(preview);
+          void sendPreview(preview).catch(() => undefined);
         }
       }
       return true;

@@ -298,6 +298,11 @@ function createVisionWindow(): BrowserWindow {
   });
 
   registerWindow('vision', win);
+  win.on('close', (ev) => {
+    if (!isQuitting) {
+      ev.preventDefault();
+    }
+  });
   win.webContents.on('console-message', (ev) => {
     if (ev.level === 'error') {
       console.error(`[vision console] ${ev.message} (${ev.sourceId}:${ev.lineNumber})`);
@@ -784,14 +789,30 @@ function setupIpc(): void {
   });
 
   ipcMain.handle('gazedesk:command', (event, command: string, payload?: Record<string, unknown>) => {
-    const label = webContentsLabel.get(event.sender.id) ?? 'unknown';
+    const senderWin = BrowserWindow.fromWebContents(event.sender);
+    if (isQuitting || !nativeEngine || event.sender.isDestroyed() || senderWin?.isDestroyed()) {
+      return undefined;
+    }
+    let label = webContentsLabel.get(event.sender.id);
+    if (!label && senderWin) {
+      for (const [k, w] of windowsByLabel.entries()) {
+        if (w === senderWin) {
+          label = k;
+          break;
+        }
+      }
+    }
+    const resolvedLabel = label ?? 'unknown';
     const allowed = COMMAND_ALLOWED_WINDOWS[command];
-    if (!allowed || !allowed.includes(label)) {
-      throw new Error(`unauthorized window '${label}' for command '${command}'`);
+    if (!allowed || !allowed.includes(resolvedLabel)) {
+      if (isQuitting) {
+        return undefined;
+      }
+      throw new Error(`unauthorized window '${resolvedLabel}' for command '${command}'`);
     }
     const engine = nativeEngine;
     if (!engine) {
-      throw new Error('GazeDesk native engine is not initialized');
+      return undefined;
     }
 
     switch (command) {
