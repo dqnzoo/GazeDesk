@@ -205,11 +205,16 @@ pub fn sync_aux_windows_from_state(app: &AppHandle, state: &EngineState, primary
         close_window_if_open(app, "keyboard");
     }
 
-    if state.menu_open {
-        let sw = 520;
-        let sh = 240;
+    if state.menu_open || !state.paused {
+        let sw = 680.min(primary.width.max(1));
+        let sh = if state.menu_open {
+            440.min(primary.height.max(1))
+        } else {
+            96.min(primary.height.max(1))
+        };
         let sx = primary.x + (primary.width - sw) / 2;
-        let sy = primary.y + 32;
+        let max_y = primary.y + (primary.height - sh).max(0);
+        let sy = (primary.y + 32).clamp(primary.y, max_y.max(primary.y));
         let _ = ensure_tool_window(
             app,
             "selector",
@@ -229,25 +234,38 @@ pub fn sync_aux_windows_from_state(app: &AppHandle, state: &EngineState, primary
 
     if state.magnifier_active {
         let bounds = state.magnifier_bounds.unwrap_or_else(|| {
-            let w = 360;
-            let h = 360;
-            let cx = (state.gaze_x.round() as i32)
-                .clamp(primary.x + w / 2, primary.x + primary.width - w / 2);
-            let cy = (state.gaze_y.round() as i32)
-                .clamp(primary.y + h / 2, primary.y + primary.height - h / 2);
+            let w = 180;
+            let h = 180;
+            let max_x = primary.x + (primary.width - w).max(0);
+            let max_y = primary.y + (primary.height - h).max(0);
+            let cx = (state.gaze_x.round() as i32) - w / 2;
+            let cy = (state.gaze_y.round() as i32) - h / 2;
             RectI32 {
-                x: cx - w / 2,
-                y: cy - h / 2,
+                x: cx.clamp(primary.x, max_x.max(primary.x)),
+                y: cy.clamp(primary.y, max_y.max(primary.y)),
                 width: w,
                 height: h,
             }
         });
+        let win_w = (bounds.width.max(1) * 2).min(primary.width.max(1));
+        let win_h = (bounds.height.max(1) * 2 + 48).min(primary.height.max(1));
+        let cx = bounds.x + bounds.width / 2;
+        let cy = bounds.y + bounds.height / 2;
+        let max_x = primary.x + (primary.width - win_w).max(0);
+        let max_y = primary.y + (primary.height - win_h).max(0);
+        let wx = (cx - win_w / 2).clamp(primary.x, max_x.max(primary.x));
+        let wy = (cy - win_h / 2).clamp(primary.y, max_y.max(primary.y));
         let _ = ensure_tool_window(
             app,
             "magnifier",
             "GazeDesk Magnifier",
             "src/windows/magnifier/index.html",
-            bounds,
+            RectI32 {
+                x: wx,
+                y: wy,
+                width: win_w,
+                height: win_h,
+            },
             true,
         );
     } else {

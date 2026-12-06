@@ -1,5 +1,4 @@
 use gazedesk_core::traits::ScreenInfo;
-use gazedesk_core::types::Action;
 use gazedesk_platform::screens::WinScreenInfo;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -39,23 +38,34 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "start_stop" => {
                 let state = app.state::<AppState>();
-                let actions = {
+                let (actions, snap) = {
                     let mut engine = state.engine.lock();
-                    if engine.state().paused {
+                    let actions = if engine.state().paused {
                         engine.resume();
                         Vec::new()
                     } else {
                         engine.pause()
-                    }
+                    };
+                    let snap = engine.state().clone();
+                    (actions, snap)
                 };
                 state.execute_actions(&actions);
-                let _ = app.emit("engine_state", state.snapshot_state());
+                let primary = WinScreenInfo::new().primary_monitor().rect;
+                windows::sync_aux_windows_from_state(app, &snap, primary);
+                let _ = app.emit("engine_state", snap);
             }
             "pause" => {
                 let state = app.state::<AppState>();
-                let actions = state.engine.lock().pause();
+                let (actions, snap) = {
+                    let mut engine = state.engine.lock();
+                    let actions = engine.pause();
+                    let snap = engine.state().clone();
+                    (actions, snap)
+                };
                 state.execute_actions(&actions);
-                let _ = app.emit("engine_state", state.snapshot_state());
+                let primary = WinScreenInfo::new().primary_monitor().rect;
+                windows::sync_aux_windows_from_state(app, &snap, primary);
+                let _ = app.emit("engine_state", snap);
             }
             "quick_correction" => {
                 let state = app.state::<AppState>();
@@ -67,15 +77,18 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "undo" => {
                 let state = app.state::<AppState>();
-                let drag_active = state.engine.lock().state().drag_active;
-                if drag_active {
-                    state.release_all_now();
-                } else {
-                    state.execute_actions(&[Action::Key {
-                        combo: "Ctrl+Z".to_owned(),
-                    }]);
+                let (actions, alerts, snap) = {
+                    let mut engine = state.engine.lock();
+                    let actions = engine.undo_last();
+                    let alerts = engine.take_alerts();
+                    let snap = engine.state().clone();
+                    (actions, alerts, snap)
+                };
+                state.execute_actions(&actions);
+                for alert in alerts {
+                    let _ = app.emit("system_alert", alert);
                 }
-                let _ = app.emit("engine_state", state.snapshot_state());
+                let _ = app.emit("engine_state", snap);
             }
             "settings" => {
                 if let Some(win) = app.get_webview_window("main") {

@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gazedesk_core::model::RidgeGazeModel;
+use gazedesk_core::model::model_from_json;
 use gazedesk_core::traits::{InputInjector, ScreenInfo};
 use gazedesk_core::types::{Action, SystemAlert};
 use gazedesk_platform::capture::capture_screen_region;
@@ -36,9 +36,12 @@ fn spawn_engine_loop(app: AppHandle) {
             let mut last_magnifier_emit_s = -1.0_f64;
             let mut last_vision_reload_s = -100.0_f64;
             let mut last_browser_a11y_empty = false;
-            let mut prev_keyboard_open = false;
-            let mut prev_menu_open = false;
-            let mut prev_magnifier_active = false;
+            let initial_snap = state.snapshot_state();
+            windows::sync_aux_windows_from_state(&app, &initial_snap, screens.primary_monitor().rect);
+            let mut prev_paused = initial_snap.paused;
+            let mut prev_keyboard_open = initial_snap.keyboard_open;
+            let mut prev_menu_open = initial_snap.menu_open;
+            let mut prev_magnifier_active = initial_snap.magnifier_active;
 
             let frame_period = Duration::from_micros(16_667);
 
@@ -84,10 +87,6 @@ fn spawn_engine_loop(app: AppHandle) {
                     )
                 };
 
-                if !tick_out.actions.is_empty() {
-                    state.execute_actions(&tick_out.actions);
-                }
-
                 let snap = state.snapshot_state();
 
                 if snap.browser_a11y_empty && !last_browser_a11y_empty {
@@ -102,12 +101,14 @@ fn spawn_engine_loop(app: AppHandle) {
                 }
                 last_browser_a11y_empty = snap.browser_a11y_empty;
 
-                if snap.keyboard_open != prev_keyboard_open
+                if snap.paused != prev_paused
+                    || snap.keyboard_open != prev_keyboard_open
                     || snap.menu_open != prev_menu_open
                     || snap.magnifier_active != prev_magnifier_active
                 {
                     let primary = screens.primary_monitor().rect;
                     windows::sync_aux_windows_from_state(&app, &snap, primary);
+                    prev_paused = snap.paused;
                     prev_keyboard_open = snap.keyboard_open;
                     prev_menu_open = snap.menu_open;
                     prev_magnifier_active = snap.magnifier_active;
@@ -154,6 +155,28 @@ fn spawn_engine_loop(app: AppHandle) {
                 }
 
                 if let Some(cal_res) = tick_out.calibration_result {
+                    if cal_res.passed {
+                        let (active_profile, model_json, ear_baseline) = {
+                            let engine = state.engine.lock();
+                            (
+                                engine.config().profile.clone(),
+                                engine.export_model_json().ok(),
+                                engine.ear_baseline(),
+                            )
+                        };
+                        if let Ok(data_dir) = profiles::gazedesk_data_dir(&app) {
+                            if let Err(err) = profiles::save_profile_calibration(
+                                &data_dir,
+                                &active_profile,
+                                model_json,
+                                ear_baseline,
+                                cal_res.median_error_px,
+                                screens.layout_signature(),
+                            ) {
+                                tracing::warn!(%err, "failed to persist calibration profile");
+                            }
+                        }
+                    }
                     let _ = app.emit("calibration_result", cal_res);
                 }
 
@@ -251,9 +274,13 @@ pub fn run() {
                 {
                     let mut engine = state.engine.lock();
                     engine.update_config(profile_data.config);
+                    engine.set_ear_baseline(profile_data.ear_baseline);
                     if let Some(model_json) = profile_data.model_json.as_deref() {
-                        if let Ok(model) = RidgeGazeModel::from_json(model_json) {
-                            engine.set_model(Box::new(model));
+                        match model_from_json(model_json) {
+                            Ok(model) => engine.set_model(model),
+                            Err(err) => {
+                                tracing::warn!(%err, "failed to deserialize saved profile model");
+                            }
                         }
                     }
                     layout_mismatch_alert = info.layout_mismatch;

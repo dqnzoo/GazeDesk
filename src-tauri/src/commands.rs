@@ -2,12 +2,11 @@ use std::sync::Arc;
 
 use gazedesk_core::config::Config;
 use gazedesk_core::frame_codec::decode_frame;
-use gazedesk_core::model::RidgeGazeModel;
+use gazedesk_core::model::model_from_json;
 use gazedesk_core::traits::ScreenInfo;
 use gazedesk_core::types::{
     Action, CalibrationPointEvent, CameraEvent, ConfigWarning, InteractionMode, KeyboardKeyPayload,
-    MonitorLayoutSignature, MouseButton, ProfileInfo, SelectorChoice, SystemAlert,
-    VisionPreviewFrame,
+    MonitorLayoutSignature, ProfileInfo, SelectorChoice, SystemAlert, VisionPreviewFrame,
 };
 use gazedesk_platform::screens::WinScreenInfo;
 use tauri::ipc::{InvokeBody, Request};
@@ -183,9 +182,13 @@ pub fn select_profile(
         {
             let mut engine = state.engine.lock();
             engine.update_config(profile_data.config);
+            engine.set_ear_baseline(profile_data.ear_baseline);
             if let Some(model_json) = profile_data.model_json.as_deref() {
-                if let Ok(model) = RidgeGazeModel::from_json(model_json) {
-                    engine.set_model(Box::new(model));
+                match model_from_json(model_json) {
+                    Ok(model) => engine.set_model(model),
+                    Err(err) => {
+                        tracing::warn!(%err, "failed to deserialize saved profile model");
+                    }
                 }
             }
         }
@@ -337,20 +340,13 @@ pub fn selector_choose(
     choice: SelectorChoice,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["selector"])?;
-    let mut actions = {
+    let (actions, alerts) = {
         let mut engine = state.engine.lock();
-        engine.apply_selector_choice(choice)
+        let actions = engine.apply_selector_choice(choice);
+        let alerts = engine.take_alerts();
+        (actions, alerts)
     };
-    if matches!(choice, SelectorChoice::Undo) && actions.is_empty() {
-        let drag_active = state.engine.lock().state().drag_active;
-        if drag_active {
-            actions.push(Action::ReleaseAll);
-        } else {
-            actions.push(Action::Key {
-                combo: "Ctrl+Z".to_owned(),
-            });
-        }
-    } else if matches!(choice, SelectorChoice::QuickCorrection) {
+    if matches!(choice, SelectorChoice::QuickCorrection) {
         let rect = WinScreenInfo::new().primary_monitor().rect;
         let now = state.now_s();
         let ev = state.engine.lock().start_quick_correction(rect, now);
@@ -358,6 +354,9 @@ pub fn selector_choose(
         let _ = app.emit("calibration_point", ev);
     }
     state.execute_actions(&actions);
+    for alert in alerts {
+        let _ = app.emit("system_alert", alert);
+    }
     let snap = state.snapshot_state();
     let primary = WinScreenInfo::new().primary_monitor().rect;
     windows::sync_aux_windows_from_state(&app, &snap, primary);
@@ -388,23 +387,30 @@ pub fn keyboard_key(
 #[tauri::command]
 pub fn pause(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main", "selector", "keyboard"])?;
-    let actions = {
+    let (actions, snap) = {
         let mut engine = state.engine.lock();
-        engine.pause()
+        let actions = engine.pause();
+        let snap = engine.state().clone();
+        (actions, snap)
     };
     state.execute_actions(&actions);
-    let _ = app.emit("engine_state", state.snapshot_state());
+    let primary = WinScreenInfo::new().primary_monitor().rect;
+    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
 #[tauri::command]
 pub fn resume(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main", "selector", "keyboard"])?;
-    {
+    let snap = {
         let mut engine = state.engine.lock();
         engine.resume();
-    }
-    let _ = app.emit("engine_state", state.snapshot_state());
+        engine.state().clone()
+    };
+    let primary = WinScreenInfo::new().primary_monitor().rect;
+    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
@@ -434,15 +440,20 @@ pub fn magnifier_click(
     y: i32,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["magnifier"])?;
-    windows::close_window_if_open(&app, "magnifier");
-    let actions = vec![
-        Action::Move { x, y },
-        Action::Click {
-            button: MouseButton::Left,
-        },
-    ];
+    let (actions, alerts, snap) = {
+        let mut engine = state.engine.lock();
+        let actions = engine.magnifier_click(x, y);
+        let alerts = engine.take_alerts();
+        let snap = engine.state().clone();
+        (actions, alerts, snap)
+    };
+    let primary = WinScreenInfo::new().primary_monitor().rect;
+    windows::sync_aux_windows_from_state(&app, &snap, primary);
     state.execute_actions(&actions);
-    let _ = app.emit("engine_state", state.snapshot_state());
+    for alert in alerts {
+        let _ = app.emit("system_alert", alert);
+    }
+    let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
@@ -453,8 +464,14 @@ pub fn magnifier_dismiss(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     ensure_allowed_window(&webview, &["magnifier"])?;
-    windows::close_window_if_open(&app, "magnifier");
-    let _ = app.emit("engine_state", state.snapshot_state());
+    let snap = {
+        let mut engine = state.engine.lock();
+        engine.magnifier_dismiss();
+        engine.state().clone()
+    };
+    let primary = WinScreenInfo::new().primary_monitor().rect;
+    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
