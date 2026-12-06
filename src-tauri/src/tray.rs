@@ -1,7 +1,8 @@
 use gazedesk_core::traits::ScreenInfo;
 use gazedesk_platform::screens::WinScreenInfo;
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
@@ -32,9 +33,31 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
-    let _tray = TrayIconBuilder::with_id("gazedesk-tray")
+    let mut builder = TrayIconBuilder::with_id("gazedesk-tray")
         .menu(&menu)
         .tooltip("GazeDesk")
+        .show_menu_on_left_click(false);
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    } else if let Ok(icon) = Image::from_app_icon_resource(32) {
+        builder = builder.icon(icon);
+    }
+
+    let _tray = builder
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                if let Some(win) = tray.app_handle().get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+            }
+        })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "start_stop" => {
                 let state = app.state::<AppState>();
@@ -49,6 +72,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     let snap = engine.state().clone();
                     (actions, snap)
                 };
+                state.set_hooks_paused(snap.paused);
                 state.execute_actions(&actions);
                 let primary = WinScreenInfo::new().primary_monitor().rect;
                 windows::sync_aux_windows_from_state(app, &snap, primary);
@@ -62,6 +86,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     let snap = engine.state().clone();
                     (actions, snap)
                 };
+                state.set_hooks_paused(snap.paused);
                 state.execute_actions(&actions);
                 let primary = WinScreenInfo::new().primary_monitor().rect;
                 windows::sync_aux_windows_from_state(app, &snap, primary);

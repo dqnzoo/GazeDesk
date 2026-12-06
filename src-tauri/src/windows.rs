@@ -32,14 +32,22 @@ fn apply_role_style(win: &WebviewWindow, style: WindowRoleStyle) {
     }
 }
 
-pub fn setup_initial_windows(app: &AppHandle) {
+pub fn setup_initial_windows(app: &AppHandle, initial_paused: bool) {
     if let Some(vision) = app.get_webview_window("vision") {
         let _ = vision.set_skip_taskbar(true);
         let _ = vision.set_decorations(false);
+        let _ = vision.set_position(Position::Physical(PhysicalPosition::new(-32000, -32000)));
+        apply_role_style(&vision, WindowRoleStyle::NoActivateTool);
         let _ = vision.show();
         apply_role_style(&vision, WindowRoleStyle::NoActivateTool);
     }
 
+    if !initial_paused {
+        sync_overlay_windows(app, true);
+    }
+}
+
+pub fn sync_overlay_windows(app: &AppHandle, show: bool) {
     let monitors = WinScreenInfo::new().monitors();
     for (idx, mon) in monitors.into_iter().enumerate() {
         let label = if idx == 0 {
@@ -47,8 +55,12 @@ pub fn setup_initial_windows(app: &AppHandle) {
         } else {
             format!("overlay-{idx}")
         };
-        if let Err(err) = ensure_overlay_window(app, &label, mon.rect) {
-            tracing::warn!(%label, %err, "failed to create overlay window");
+        if show {
+            if let Err(err) = ensure_overlay_window(app, &label, mon.rect) {
+                tracing::warn!(%label, %err, "failed to create overlay window");
+            }
+        } else if let Some(existing) = app.get_webview_window(&label) {
+            let _ = existing.hide();
         }
     }
 }
@@ -61,6 +73,7 @@ pub fn ensure_overlay_window(app: &AppHandle, label: &str, rect: RectI32) -> Res
             rect.height.max(1) as u32,
         )));
         let _ = existing.set_ignore_cursor_events(true);
+        let _ = existing.show();
         apply_role_style(&existing, WindowRoleStyle::ClickThroughOverlay);
         return Ok(());
     }
@@ -79,7 +92,7 @@ pub fn ensure_overlay_window(app: &AppHandle, label: &str, rect: RectI32) -> Res
     .always_on_top(true)
     .skip_taskbar(true)
     .focused(false)
-    .visible(true)
+    .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
 
@@ -88,6 +101,9 @@ pub fn ensure_overlay_window(app: &AppHandle, label: &str, rect: RectI32) -> Res
         rect.width.max(1) as u32,
         rect.height.max(1) as u32,
     )));
+    let _ = win.set_ignore_cursor_events(true);
+    apply_role_style(&win, WindowRoleStyle::ClickThroughOverlay);
+    let _ = win.show();
     let _ = win.set_ignore_cursor_events(true);
     apply_role_style(&win, WindowRoleStyle::ClickThroughOverlay);
     Ok(())
@@ -158,7 +174,7 @@ pub fn ensure_tool_window(
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
-        .visible(true)
+        .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -173,6 +189,8 @@ pub fn ensure_tool_window(
             let _ = set_exclude_from_capture(raw, true);
         }
     }
+    let _ = win.show();
+    apply_role_style(&win, WindowRoleStyle::NoActivateTool);
     Ok(())
 }
 
@@ -183,6 +201,8 @@ pub fn magnifier_hwnd(app: &AppHandle) -> Option<isize> {
 }
 
 pub fn sync_aux_windows_from_state(app: &AppHandle, state: &EngineState, primary: RectI32) {
+    sync_overlay_windows(app, !state.paused);
+
     if state.keyboard_open {
         let kw = (primary.width * 7 / 10).clamp(640, 1280);
         let kh = (primary.height / 3).clamp(260, 420);

@@ -8,6 +8,7 @@
     "core:event:default",
     "core:window:default",
     "allow-get-config",
+    "allow-get-engine-state",
     "allow-save-config",
     "allow-list-profiles",
     "allow-select-profile",
@@ -21,6 +22,7 @@
     "allow-set-mode",
     "allow-pause",
     "allow-resume",
-    "allow-confirm-risky"
+    "allow-confirm-risky",
+    "allow-quit-app"
   ]
 }

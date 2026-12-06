@@ -5,6 +5,7 @@ fn main() {
             "report_camera_event",
             "send_preview_frame",
             "get_config",
+            "get_engine_state",
             "save_config",
             "list_profiles",
             "select_profile",
@@ -23,6 +24,7 @@ fn main() {
             "confirm_risky",
             "magnifier_click",
             "magnifier_dismiss",
+            "quit_app",
         ]));
     tauri_build::try_build(attrs).expect("failed to run tauri-build");
 }

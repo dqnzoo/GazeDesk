@@ -38,6 +38,10 @@ export async function getConfig(): Promise<Config> {
   return invoke<Config>('get_config');
 }
 
+export async function getEngineState(): Promise<EngineState> {
+  return invoke<EngineState>('get_engine_state');
+}
+
 export async function saveConfig(config: Config): Promise<ConfigWarning[]> {
   return invoke<ConfigWarning[]>('save_config', { config });
 }
@@ -99,6 +103,10 @@ export async function pauseEngine(): Promise<void> {
 
 export async function resumeEngine(): Promise<void> {
   await invoke('resume');
+}
+
+export async function quitApp(): Promise<void> {
+  await invoke('quit_app');
 }
 
 export async function confirmRisky(accepted: boolean): Promise<void> {

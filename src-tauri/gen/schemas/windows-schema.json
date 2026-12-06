@@ -207,6 +207,12 @@
           "markdownDescription": "Enables the get_config command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_engine_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-engine-state",
+          "markdownDescription": "Enables the get_engine_state command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ingest_frame command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ingest-frame",
@@ -247,6 +253,12 @@
           "type": "string",
           "const": "allow-quick-correction",
           "markdownDescription": "Enables the quick_correction command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-quit-app",
+          "markdownDescription": "Enables the quit_app command without any pre-configured scope."
         },
         {
           "description": "Enables the report_camera_event command without any pre-configured scope.",
@@ -339,6 +351,12 @@
           "markdownDescription": "Denies the get_config command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_engine_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-engine-state",
+          "markdownDescription": "Denies the get_engine_state command without any pre-configured scope."
+        },
+        {
           "description": "Denies the ingest_frame command without any pre-configured scope.",
           "type": "string",
           "const": "deny-ingest-frame",
@@ -379,6 +397,12 @@
           "type": "string",
           "const": "deny-quick-correction",
           "markdownDescription": "Denies the quick_correction command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-quit-app",
+          "markdownDescription": "Denies the quit_app command without any pre-configured scope."
         },
         {
           "description": "Denies the report_camera_event command without any pre-configured scope.",

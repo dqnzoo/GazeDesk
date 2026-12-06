@@ -107,6 +107,12 @@ impl AppState {
         }
     }
 
+    pub fn set_hooks_paused(&self, paused: bool) {
+        if let Some(hooks) = self.hooks_guard.lock().as_ref() {
+            hooks.set_paused(paused);
+        }
+    }
+
     pub fn set_preview_active(&self, active: bool) {
         self.preview_active.store(active, Ordering::SeqCst);
     }

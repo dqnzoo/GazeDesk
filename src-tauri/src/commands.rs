@@ -5,8 +5,9 @@ use gazedesk_core::frame_codec::decode_frame;
 use gazedesk_core::model::model_from_json;
 use gazedesk_core::traits::ScreenInfo;
 use gazedesk_core::types::{
-    Action, CalibrationPointEvent, CameraEvent, ConfigWarning, InteractionMode, KeyboardKeyPayload,
-    MonitorLayoutSignature, ProfileInfo, SelectorChoice, SystemAlert, VisionPreviewFrame,
+    Action, CalibrationPointEvent, CameraEvent, ConfigWarning, EngineState, InteractionMode,
+    KeyboardKeyPayload, MonitorLayoutSignature, ProfileInfo, SelectorChoice, SystemAlert,
+    VisionPreviewFrame,
 };
 use gazedesk_platform::screens::WinScreenInfo;
 use tauri::ipc::{InvokeBody, Request};
@@ -126,6 +127,15 @@ pub fn send_preview_frame(
 pub fn get_config(webview: Webview, state: State<'_, AppState>) -> Result<Config, String> {
     ensure_allowed_window(&webview, &["main"])?;
     Ok(state.engine.lock().config().clone())
+}
+
+#[tauri::command]
+pub fn get_engine_state(
+    webview: Webview,
+    state: State<'_, AppState>,
+) -> Result<EngineState, String> {
+    ensure_allowed_window(&webview, &["main"])?;
+    Ok(state.snapshot_state())
 }
 
 #[tauri::command]
@@ -358,6 +368,7 @@ pub fn selector_choose(
         let _ = app.emit("system_alert", alert);
     }
     let snap = state.snapshot_state();
+    state.set_hooks_paused(snap.paused);
     let primary = WinScreenInfo::new().primary_monitor().rect;
     windows::sync_aux_windows_from_state(&app, &snap, primary);
     let _ = app.emit("engine_state", snap);
@@ -393,6 +404,7 @@ pub fn pause(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Re
         let snap = engine.state().clone();
         (actions, snap)
     };
+    state.set_hooks_paused(snap.paused);
     state.execute_actions(&actions);
     let primary = WinScreenInfo::new().primary_monitor().rect;
     windows::sync_aux_windows_from_state(&app, &snap, primary);
@@ -408,6 +420,7 @@ pub fn resume(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> R
         engine.resume();
         engine.state().clone()
     };
+    state.set_hooks_paused(snap.paused);
     let primary = WinScreenInfo::new().primary_monitor().rect;
     windows::sync_aux_windows_from_state(&app, &snap, primary);
     let _ = app.emit("engine_state", snap);
@@ -472,6 +485,22 @@ pub fn magnifier_dismiss(
     let primary = WinScreenInfo::new().primary_monitor().rect;
     windows::sync_aux_windows_from_state(&app, &snap, primary);
     let _ = app.emit("engine_state", snap);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn quit_app(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    ensure_allowed_window(&webview, &["main"])?;
+    state
+        .shutdown
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    state.set_hooks_paused(true);
+    state.release_all_now();
+    app.exit(0);
     Ok(())
 }
 

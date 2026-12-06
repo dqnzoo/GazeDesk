@@ -37,6 +37,7 @@ fn spawn_engine_loop(app: AppHandle) {
             let mut last_vision_reload_s = -100.0_f64;
             let mut last_browser_a11y_empty = false;
             let initial_snap = state.snapshot_state();
+            state.set_hooks_paused(initial_snap.paused);
             windows::sync_aux_windows_from_state(&app, &initial_snap, screens.primary_monitor().rect);
             let mut prev_paused = initial_snap.paused;
             let mut prev_keyboard_open = initial_snap.keyboard_open;
@@ -106,6 +107,9 @@ fn spawn_engine_loop(app: AppHandle) {
                     || snap.menu_open != prev_menu_open
                     || snap.magnifier_active != prev_magnifier_active
                 {
+                    if snap.paused != prev_paused {
+                        state.set_hooks_paused(snap.paused);
+                    }
                     let primary = screens.primary_monitor().rect;
                     windows::sync_aux_windows_from_state(&app, &snap, primary);
                     prev_paused = snap.paused;
@@ -266,6 +270,7 @@ pub fn run() {
 
             // Load active profile from %APPDATA%/GazeDesk/profiles/<name>/profile.json.
             let mut layout_mismatch_alert = false;
+            let mut has_saved_model = false;
             if let Ok(data_dir) = profiles::gazedesk_data_dir(&app_handle) {
                 let active_name = profiles::load_active_profile_name(&data_dir);
                 let sig = WinScreenInfo::new().layout_signature();
@@ -277,7 +282,10 @@ pub fn run() {
                     engine.set_ear_baseline(profile_data.ear_baseline);
                     if let Some(model_json) = profile_data.model_json.as_deref() {
                         match model_from_json(model_json) {
-                            Ok(model) => engine.set_model(model),
+                            Ok(model) => {
+                                engine.set_model(model);
+                                has_saved_model = true;
+                            }
                             Err(err) => {
                                 tracing::warn!(%err, "failed to deserialize saved profile model");
                             }
@@ -287,9 +295,15 @@ pub fn run() {
                 }
             }
 
+            if !has_saved_model {
+                let _ = state.engine.lock().pause();
+            }
+
             let active_cfg = state.engine.lock().config().clone();
+            let initial_paused = state.snapshot_state().paused;
             let hooks = LowLevelHooksGuard::new();
             hooks.update_swallow_config(&active_cfg.switches);
+            hooks.set_paused(initial_paused);
             *state.hooks_guard.lock() = Some(hooks);
             state.sync_switch_config(&active_cfg);
 
@@ -299,7 +313,7 @@ pub fn run() {
             });
             *state.hotkey_guard.lock() = Some(hotkey);
 
-            windows::setup_initial_windows(&app_handle);
+            windows::setup_initial_windows(&app_handle, initial_paused);
             tray::setup_tray(&app_handle)?;
 
             if layout_mismatch_alert {
@@ -319,8 +333,17 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    let app_handle = window.app_handle();
+                    let state = app_handle.state::<AppState>();
+                    if state.snapshot_state().paused {
+                        state.shutdown.store(true, Ordering::SeqCst);
+                        state.set_hooks_paused(true);
+                        state.release_all_now();
+                        app_handle.exit(0);
+                    } else {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -329,6 +352,7 @@ pub fn run() {
             commands::report_camera_event,
             commands::send_preview_frame,
             commands::get_config,
+            commands::get_engine_state,
             commands::save_config,
             commands::list_profiles,
             commands::select_profile,
@@ -347,6 +371,7 @@ pub fn run() {
             commands::confirm_risky,
             commands::magnifier_click,
             commands::magnifier_dismiss,
+            commands::quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building GazeDesk Tauri application")

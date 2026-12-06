@@ -40,15 +40,15 @@ jobs:
             exit 1
           }
 
-      - name: Rust fmt, clippy, tests
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
-
       - name: Frontend typecheck, lint, tests, build
         run: |
           pnpm exec tsc --noEmit
           pnpm exec eslint .
           pnpm exec vitest run
           pnpm run build
+
+      - name: Rust fmt, clippy, tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace

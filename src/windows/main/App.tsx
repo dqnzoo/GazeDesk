@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   confirmRisky,
   getConfig,
+  getEngineState,
   listProfiles,
   onCalibrationPoint,
   onCalibrationResult,
@@ -13,6 +14,7 @@ import {
   onVisionPreview,
   pauseEngine,
   quickCorrection,
+  quitApp,
   resumeEngine,
 } from '../../lib/ipc';
 import { DEFAULT_CONFIG, type ProfileInfo } from '../../lib/schemas';
@@ -53,13 +55,15 @@ export function MainApp() {
   const [calibPointsOverride, setCalibPointsOverride] = useState<4 | 9 | 13 | null>(null);
 
   const refreshData = useCallback(async () => {
-    const [cfg, profs] = await Promise.all([
+    const [cfg, profs, eng] = await Promise.all([
       getConfig().catch(() => null),
       listProfiles().catch(() => null),
+      getEngineState().catch(() => null),
     ]);
     if (cfg) setConfig(cfg);
     if (profs) setProfiles(profs);
-  }, [setConfig]);
+    if (eng && typeof eng === 'object' && 'paused' in eng) setEngineState(eng);
+  }, [setConfig, setEngineState]);
 
   useEffect(() => {
     void refreshData();
@@ -153,6 +157,22 @@ export function MainApp() {
             className="rounded-xl px-5 font-bold"
           >
             {engineState.paused ? 'Resume' : 'Pause'}
+          </button>
+
+          <button
+            type="button"
+            data-testid="main-exit-btn"
+            onClick={() => void quitApp()}
+            style={{
+              minWidth: tokens.minTargetPx,
+              minHeight: tokens.minTargetPx,
+              backgroundColor: tokens.palette.surfaceAlt,
+              borderColor: tokens.palette.border,
+              color: tokens.palette.text,
+            }}
+            className="rounded-xl border px-4 text-sm font-semibold"
+          >
+            Exit
           </button>
         </div>
       </header>
