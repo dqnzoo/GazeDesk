@@ -1,20 +1,21 @@
 # GazeDesk Implementation Progress (`PROGRESS.md`)
 
 **Project Root:** `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk`
+**Branch:** `electron` (Tauri v2 implementation preserved safely on `tauri-backup` & `main`)
 **Last Updated:** 2026-12-06
-**Current Phase:** Complete — All Milestones (Wave 0–1c) & Gate 1/Gate 2 Verification Passed
+**Current Phase:** Complete — Electron + Rust Native (`gazedesk-native` / `napi-rs`) Build Verified
 
 ---
 
 ## Completed
 
 ### Wave 0 — Foundation, Contract Freeze, Docs & Scaffold (M0 + M1 Build/IPC Spikes)
-- [x] **Repository & Tooling:** `.gitignore`, `.cargo/config.toml`, `Cargo.toml` (workspace frozen), `package.json` + `pnpm-workspace.yaml` + `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts` (7-window multi-entry), `eslint.config.js`, `.github/workflows/ci.yml`, `tools/check.ps1`, `tools/copy-mediapipe-wasm.mjs`.
-- [x] **Documentation:** `docs/PROJECT_IDEA.md` (complete 12-section project specification), `docs/decisions.md` (toolchain, `windres` space-in-path, `cdylib` PE export limit, raw binary `ingest_frame`, coordinate spaces, MediaPipe local assets, capability enforcement), `docs/hardware-checklist.md`, `packaging/installer.md`.
-- [x] **`gazedesk-core` (Pure Logic Crate):** Zero `tauri`/`windows` dependencies verified by `cargo tree -p gazedesk-core --edges normal`. Implemented frozen `types.rs` (`#[serde(rename_all = "camelCase")]`), `clock.rs`, `traits.rs`, `frame_codec.rs` (5808-byte LE wire format + empty-face invariant), `config.rs` (defaults + full `validate()` reject & warn rules), `testkit.rs` fakes, frozen public API stubs for all 14 Wave 1 modules, and 8 passing unit tests.
-- [x] **`gazedesk-platform` & `gazedesk-sim`:** Compilable trait stubs (`injector`, `uia`, `rawinput`, `hooks`, `hotkeys`, `dpi` with `PerMonitorV2`, `screens` with virtual desktop metrics, `window_styles`, `capture`, `timer` RAII guard) + `gazedesk-sim` generator/recorder/runner and Criterion `pipeline` bench stub.
-- [x] **`src-tauri`:** `tauri.conf.json` (WebView2 CSP, `main` + tiny `vision` windows), `build.rs` (`AppManifest`), 7 role-scoped `capabilities/*.json`, `commands.rs` (`webview.label()` allowlists + `ingest_frame` raw binary body), `state.rs`, `windows.rs`, `tray.rs`, `profiles.rs`, panic/exit `ReleaseAll` guards, `SetProcessDpiAwarenessContext` at startup.
-- [x] **Frontend (`src/`):** `lib/{schemas.ts, ipc.ts, stores.ts, theme.ts}`, `vision/{camera.ts, landmarker.ts, frame_codec.ts, watchdog.ts}`, `windows/{main, vision, calibration, overlay, selector, keyboard, magnifier}/*`, `assets/words.txt`, `public/mediapipe/` WASM runtime copied locally, and Vitest `frame_codec` + `ConfigSchema` tests.
+- [x] **Repository & Tooling:** `.gitignore`, `.cargo/config.toml`, `Cargo.toml` (`gazedesk-core`, `gazedesk-platform`, `gazedesk-sim`, `gazedesk-native`), `package.json` + `pnpm-workspace.yaml` + `pnpm-lock.yaml`, `tsconfig.json`, `vite.config.ts` (7-window multi-entry), `eslint.config.js`, `.github/workflows/ci.yml`, `tools/check.ps1`, `tools/build-native.mjs`, `tools/build-electron.mjs`, `tools/start-electron.mjs`, `tools/copy-mediapipe-wasm.mjs`.
+- [x] **Documentation:** `docs/PROJECT_IDEA.md`, `docs/decisions.md`, `docs/hardware-checklist.md`, `packaging/installer.md`.
+- [x] **`gazedesk-core` (Pure Logic Crate):** Zero `tauri`/`windows` dependencies verified by `cargo tree -p gazedesk-core --edges normal`. Implemented frozen `types.rs`, `clock.rs`, `traits.rs`, `frame_codec.rs`, `config.rs`, `testkit.rs`, and all core modules.
+- [x] **`gazedesk-platform` & `gazedesk-sim`:** Win32 `injector`, `uia`, `rawinput`, `hooks`, `hotkeys`, `dpi`, `screens`, `window_styles`, `capture`, `timer`, plus `gazedesk-sim` generator/recorder/runner and Criterion `pipeline` bench.
+- [x] **`gazedesk-native` (`crates/gazedesk-native`, `napi-rs`) & `electron/`:** Compiled `gazedesk_native.node` (`cdylib` via dynamic N-API symbol loading on `x86_64-pc-windows-gnu`), preserving `AppState`, 60 Hz engine loop, profile persistence, `PanicHotkeyGuard`, `LowLevelHooksGuard`, `WinSwitchSource`, `WinInputInjector`, `BitBlt` magnifier capture, and `ThreadsafeFunction` event bridge. Implemented `electron/main.ts` and `electron/preload.ts` with privileged `gazedesk://` protocol, `vision`-only camera permissions, role-allowlisted IPC commands, 7 `BrowserWindow` managers with physical-to-DIP coordinate mapping, and `Tray` menu.
+- [x] **Frontend (`src/`):** `lib/{schemas.ts, ipc.ts, stores.ts, theme.ts}`, `vision/{camera.ts, landmarker.ts, frame_codec.ts, watchdog.ts}`, `windows/{main, vision, calibration, overlay, selector, keyboard, magnifier}/*`, `assets/words.txt`, `public/mediapipe/` WASM + `public/models/face_landmarker.task` + `public/favicon.ico`, and Vitest suites.
 - [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (44 Rust tests across workspace + 23 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
 
 ### Wave 1a — Parallel Core Vision, Windows Runtime, and UI Implementation
@@ -38,22 +39,23 @@
 - [x] **Gate 1 & Gate 2:** Canonical `tools/check.ps1`, Criterion pipeline benchmark (`< 5 µs` core frame budget), `gazedesk-sim` regression thresholds, cold-start reviewer audits, and empirical safety/boundary challenger probes all passed.
 - [x] **Offline Model & Release Smoke Check:** Downloaded official MediaPipe `public/models/face_landmarker.task` (`3,758,596` bytes), bundled into `dist/models/face_landmarker.task` via `pnpm.cmd run build` / `tools/check.ps1`, built release `gazedesk.exe` (`25,913,420` bytes) via `cargo build --release -p gazedesk`, and verified 4 s process launch smoke check + 6 live Win32 `windows_platform` tests on host (`\\.\DISPLAY1` 1920x1080, `Integrated Webcam` `OK`).
 - [x] **Release Runtime, Overlay & Input Safety Fixes:** Added `custom-protocol` default feature in `src-tauri/Cargo.toml` (embedding `dist/` into `gazedesk.exe`, `35,003,482` bytes), added bundle/tray icon wiring, gated `overlay` visibility & `SwallowRules` on `!paused` + protected OS control keys (`Win`, `Alt`, `Ctrl`, `Shift`, `Tab`, `Esc`, `F4`, `Del`), paused uncalibrated initial startup, exited cleanly on `main` close when paused, and added `get_engine_state`/`quit_app` + `Exit` button in `MainApp`.
-- [x] **Deadlock & Offline Model Asset Fixes:** Converted `commands.rs` window/lock handlers to `async fn` + `spawn_blocking` and `tray.rs` menu actions to `spawn_blocking` (eliminating Tauri v2 main-thread `CreateWebview` deadlocks on `Resume`/`Calibration`), switched `landmarker.ts` to fetch `face_landmarker.task` via `modelAssetBuffer` + HTML-document sniffing (bypassing Tauri's `.task -> text/html` MIME fallback), and added `public/favicon.ico`. Verified live UIA button clicks (`Resume` -> `Pause` -> `Exit`) and `tools/check.ps1` pass.
+- [x] **Deadlock & Offline Model Asset Fixes (Preserved on `tauri-backup` & `main`):** Converted `commands.rs` window/lock handlers to `async fn` + `spawn_blocking` and `tray.rs` menu actions to `spawn_blocking` (eliminating Tauri v2 main-thread `CreateWebview` deadlocks on `Resume`/`Calibration`), switched `landmarker.ts` to fetch `face_landmarker.task` via `modelAssetBuffer` + HTML-document sniffing, and added `public/favicon.ico`.
+- [x] **Electron + Rust Native Addon Migration (`electron` branch):** Created `tauri-backup` branch preserving Tauri v2 at `0b965c4`; migrated shell on `electron` branch to Electron 45 + `crates/gazedesk-native` (`napi-rs` `gazedesk_native.node` compiled on `x86_64-pc-windows-gnu` via dynamic symbol loading), `electron/{main.ts, preload.ts}`, privileged `gazedesk://` protocol, `vision`-only camera permissions, role-scoped IPC allowlists, `Tray` + 32-bit RGBA PNG/ICO icons, and physical-to-DIP coordinate mapping. Verified `tools/check.ps1` and live Electron UIA (`Resume` -> `Selector` -> `Pause` -> `Exit`, MediaPipe graph running).
 
 ---
 
 ## Pending (By Wave & Milestone)
 
-- *(None — all M0–M12 software milestones, offline MediaPipe WASM/model bundling, release build, docs, tests, and local atomic commits are complete. Remaining manual interactive human checks with live webcam gaze, adaptive switches, and multi-monitor scaling are documented in `docs/hardware-checklist.md`.)*
+- *(None — Electron + Rust migration, offline MediaPipe WASM/model bundling, docs, tests, and local atomic commits are complete. Remaining manual interactive human checks with live webcam gaze, adaptive switches, and multi-monitor scaling are documented in `docs/hardware-checklist.md`.)*
 
 ---
 
 ## Resumption Instructions
-1. Ensure working directory is `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk`.
+1. Ensure working directory is `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk` (branch `electron` for Electron, or `git checkout tauri-backup` for the preserved Tauri v2 build).
 2. Run verification anytime via:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1
    ```
-   (`tools/check.ps1` automatically configures PATH for Cargo, WinLibs 64-bit MinGW-w64, strips 32-bit `C:\MinGW\bin`, and sets `CARGO_TARGET_DIR` to `%LOCALAPPDATA%\GazeDesk\target` to avoid GNU `windres.exe` space-in-path issues).
-3. Always use `pnpm.cmd` instead of `pnpm` in PowerShell.
-4. Keep `crates/gazedesk-core` free of `tauri` and `windows` dependencies and preserve frozen Wave 0 IPC/config contracts.
+   (`tools/check.ps1` runs frontend/Electron typecheck, ESLint, Vitest, Vite build, Rust fmt/clippy/tests, `tools/build-native.mjs`, and `tools/build-electron.mjs`).
+3. Launch the Electron app locally via `pnpm.cmd start` (or package Windows NSIS/MSI installers via `pnpm.cmd run package:win`).
+4. Always use `pnpm.cmd` instead of `pnpm` in PowerShell, and keep `crates/gazedesk-core` free of `tauri`, `napi`, and `windows` dependencies.
