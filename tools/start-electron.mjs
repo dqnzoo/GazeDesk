@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const electronExe = require('electron') as string;
+const electronExe = String(require('electron'));
 
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
