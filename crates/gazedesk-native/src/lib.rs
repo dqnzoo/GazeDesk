@@ -383,6 +383,11 @@ impl NativeGazeDesk {
     }
 
     #[napi]
+    pub fn is_preview_active(&self) -> bool {
+        self.state.is_preview_active()
+    }
+
+    #[napi]
     pub fn start_switch_capture(&self) -> napi::Result<()> {
         self.state.set_switch_capture(true);
         Ok(())

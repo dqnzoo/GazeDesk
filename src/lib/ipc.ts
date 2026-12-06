@@ -121,6 +121,10 @@ export async function setPreviewActive(active: boolean): Promise<void> {
   await invokeCommand('set_preview_active', { active });
 }
 
+export async function getPreviewActive(): Promise<boolean> {
+  return invokeCommand<boolean>('get_preview_active');
+}
+
 export async function startSwitchCapture(): Promise<void> {
   await invokeCommand('start_switch_capture');
 }

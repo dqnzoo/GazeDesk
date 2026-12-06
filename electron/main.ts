@@ -45,6 +45,7 @@ interface NativeGazeDeskInstance {
   ingestFrame(bytes: Uint8Array): void;
   reportCameraEvent(eventJson: string): void;
   sendPreviewFrame(frameJson: string): void;
+  isPreviewActive(): boolean;
   getConfigJson(): string;
   getEngineStateJson(): string;
   saveConfigJson(configJson: string): string;
@@ -94,6 +95,7 @@ const MIME_BY_EXT: Record<string, string> = {
 const COMMAND_ALLOWED_WINDOWS: Record<string, string[]> = {
   report_camera_event: ['vision'],
   send_preview_frame: ['vision'],
+  get_preview_active: ['vision'],
   get_config: ['main'],
   get_engine_state: ['main'],
   save_config: ['main'],
@@ -116,6 +118,10 @@ const COMMAND_ALLOWED_WINDOWS: Record<string, string[]> = {
   magnifier_dismiss: ['magnifier'],
   quit_app: ['main'],
 };
+
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -271,9 +277,12 @@ function createVisionWindow(): BrowserWindow {
     title: 'GazeDesk Vision',
     width: 64,
     height: 64,
-    x: -32000,
-    y: -32000,
+    x: 0,
+    y: 0,
     frame: false,
+    transparent: true,
+    opacity: 0.01,
+    hasShadow: false,
     skipTaskbar: true,
     resizable: false,
     focusable: false,
@@ -285,10 +294,21 @@ function createVisionWindow(): BrowserWindow {
   });
 
   registerWindow('vision', win);
-  nativeEngine?.applyWindowStyleHwnd(win.getNativeWindowHandle(), 'tool', false);
-  win.setPosition(-32000, -32000);
+  win.webContents.on('console-message', (ev) => {
+    if (ev.level === 'error') {
+      console.error(`[vision console] ${ev.message} (${ev.sourceId}:${ev.lineNumber})`);
+    }
+  });
+  win.webContents.on('did-finish-load', () => {
+    if (!win.isDestroyed() && nativeEngine) {
+      win.webContents.send('gazedesk:event:preview_active', nativeEngine.isPreviewActive());
+    }
+  });
+  win.setIgnoreMouseEvents(true, { forward: false });
+  nativeEngine?.applyWindowStyleHwnd(win.getNativeWindowHandle(), 'overlay', false);
   win.showInactive();
-  nativeEngine?.applyWindowStyleHwnd(win.getNativeWindowHandle(), 'tool', false);
+  win.setIgnoreMouseEvents(true, { forward: false });
+  nativeEngine?.applyWindowStyleHwnd(win.getNativeWindowHandle(), 'overlay', false);
 
   void win.loadURL(windowEntryUrl('vision'));
   return win;
@@ -777,6 +797,8 @@ function setupIpc(): void {
       case 'send_preview_frame':
         engine.sendPreviewFrame(JSON.stringify(payload?.frame));
         return undefined;
+      case 'get_preview_active':
+        return engine.isPreviewActive();
       case 'get_config':
         return JSON.parse(engine.getConfigJson());
       case 'get_engine_state':

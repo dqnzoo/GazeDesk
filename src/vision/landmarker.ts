@@ -210,6 +210,8 @@ export function startVisionLoop(
   let lastPreviewSentMs = -Infinity;
   let pendingVfcId: number | null = null;
   let pendingRafId: number | null = null;
+  let fallbackTimerId: ReturnType<typeof setTimeout> | null = null;
+  let lastVfcFiredMs = -Infinity;
 
   const processFrame = (): boolean => {
     if (!active) return false;
@@ -277,21 +279,39 @@ export function startVisionLoop(
     }
   };
 
+  const scheduleFallbackTimer = () => {
+    if (!active || fallbackTimerId !== null) return;
+    fallbackTimerId = setTimeout(() => {
+      fallbackTimerId = null;
+      if (!active) return;
+      if (nowMs() - lastVfcFiredMs >= 80) {
+        processFrame();
+      }
+      scheduleFallbackTimer();
+    }, 33);
+  };
+
   const scheduleNext = () => {
     if (!active) return;
     const vfcVideo = video as VideoFrameCallbackCapable;
     if (typeof vfcVideo.requestVideoFrameCallback === 'function') {
       pendingVfcId = vfcVideo.requestVideoFrameCallback(() => {
         pendingVfcId = null;
+        lastVfcFiredMs = nowMs();
         processFrame();
         scheduleNext();
       });
+      scheduleFallbackTimer();
     } else if (typeof requestAnimationFrame === 'function') {
       pendingRafId = requestAnimationFrame(() => {
         pendingRafId = null;
+        lastVfcFiredMs = nowMs();
         processFrame();
         scheduleNext();
       });
+      scheduleFallbackTimer();
+    } else {
+      scheduleFallbackTimer();
     }
   };
 
@@ -307,8 +327,12 @@ export function startVisionLoop(
       if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(pendingRafId);
       }
+      if (fallbackTimerId !== null) {
+        clearTimeout(fallbackTimerId);
+      }
       pendingVfcId = null;
       pendingRafId = null;
+      fallbackTimerId = null;
     },
     setPreviewActive(next: boolean) {
       previewActive = next;

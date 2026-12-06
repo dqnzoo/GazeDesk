@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { onPreviewActive } from '../../lib/ipc';
+import { getPreviewActive, onPreviewActive } from '../../lib/ipc';
 import { CameraManager } from '../../vision/camera';
 import {
   createLocalFaceLandmarker,
@@ -22,6 +22,14 @@ export function VisionApp() {
       previewActive = active;
       loop?.setPreviewActive(active);
     });
+
+    void getPreviewActive()
+      .then((active) => {
+        if (disposed) return;
+        previewActive = Boolean(active);
+        loop?.setPreviewActive(previewActive);
+      })
+      .catch(() => undefined);
 
     async function init() {
       const video = videoRef.current;
