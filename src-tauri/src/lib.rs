@@ -360,3 +360,57 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn capabilities_overlay_and_calibration_grant_readonly_window_metrics() {
+        let overlay: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/overlay.json"))
+                .expect("overlay.json valid JSON");
+        let calibration: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/calibration.json"))
+                .expect("calibration.json valid JSON");
+
+        for (name, cap) in [("overlay", &overlay), ("calibration", &calibration)] {
+            let perms: Vec<&str> = cap["permissions"]
+                .as_array()
+                .expect("permissions array")
+                .iter()
+                .filter_map(|v| v.as_str())
+                .collect();
+            assert!(
+                perms.contains(&"core:event:default"),
+                "{name} missing core:event:default"
+            );
+            assert!(
+                perms.contains(&"core:window:allow-inner-position"),
+                "{name} missing core:window:allow-inner-position"
+            );
+            assert!(
+                perms.contains(&"core:window:allow-scale-factor"),
+                "{name} missing core:window:allow-scale-factor"
+            );
+            assert!(
+                !perms.iter().any(|p| p.starts_with("core:window:allow-set-")
+                    || *p == "core:window:default"
+                    || *p == "core:default"
+                    || *p == "core:window:allow-close"
+                    || *p == "core:window:allow-hide"
+                    || *p == "core:window:allow-show"),
+                "{name} must not grant mutating window permissions: {perms:?}"
+            );
+        }
+
+        let overlay_perms: Vec<&str> = overlay["permissions"]
+            .as_array()
+            .expect("overlay permissions")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(
+            overlay_perms.iter().all(|p| p.starts_with("core:")),
+            "overlay must remain strictly read-only/listen-only without app commands"
+        );
+    }
+}

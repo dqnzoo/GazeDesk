@@ -5,6 +5,8 @@
   "windows": ["calibration"],
   "permissions": [
     "core:event:default",
+    "core:window:allow-inner-position",
+    "core:window:allow-scale-factor",
     "allow-cancel-calibration"
   ]
 }
