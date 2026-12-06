@@ -36,12 +36,13 @@
 ### Gate 1 & Gate 2 Hardening & Verification
 - [x] **Core, Runtime & UI Hardening:** Resolved all Gate 2 reviewer and empirical challenger findings (`predict_unclamped` off-screen 2 s auto-pause, `DwellTracker` 30 s drag timeout preservation across freezes, mode-change-safe `MouseCurrentUp`, finite failed calibration error, `MouseButtons` double-click freeze, single `engine.tick()` action execution, `magnifier` core routing & 2x lens sizing, `selector` docked/radial sizing, `Undo` core routing, calibration `model_from_json` + `ear_baseline` persistence, physical-to-CSS coordinate mapping in `overlay`/`calibration` with read-only `core:window:allow-inner-position`/`allow-scale-factor` ACLs) with dedicated Rust & Vitest regression tests.
 - [x] **Gate 1 & Gate 2:** Canonical `tools/check.ps1`, Criterion pipeline benchmark (`< 5 µs` core frame budget), `gazedesk-sim` regression thresholds, cold-start reviewer audits, and empirical safety/boundary challenger probes all passed.
+- [x] **Offline Model & Release Smoke Check:** Downloaded official MediaPipe `public/models/face_landmarker.task` (`3,758,596` bytes), bundled into `dist/models/face_landmarker.task` via `pnpm.cmd run build` / `tools/check.ps1`, built release `gazedesk.exe` (`25,913,420` bytes) via `cargo build --release -p gazedesk`, and verified 4 s process launch smoke check + 6 live Win32 `windows_platform` tests on host (`\\.\DISPLAY1` 1920x1080, `Integrated Webcam` `OK`).
 
 ---
 
 ## Pending (By Wave & Milestone)
 
-- *(None — all M0–M12 software milestones, docs, tests, and local atomic commits are complete. Remaining manual hardware validation items with a live webcam/switch/multi-monitor desktop are documented in `docs/hardware-checklist.md`.)*
+- *(None — all M0–M12 software milestones, offline MediaPipe WASM/model bundling, release build, docs, tests, and local atomic commits are complete. Remaining manual interactive human checks with live webcam gaze, adaptive switches, and multi-monitor scaling are documented in `docs/hardware-checklist.md`.)*
 
 ---
 
