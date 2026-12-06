@@ -124,13 +124,13 @@ pub fn send_preview_frame(
 }
 
 #[tauri::command]
-pub fn get_config(webview: Webview, state: State<'_, AppState>) -> Result<Config, String> {
+pub async fn get_config(webview: Webview, state: State<'_, AppState>) -> Result<Config, String> {
     ensure_allowed_window(&webview, &["main"])?;
     Ok(state.engine.lock().config().clone())
 }
 
 #[tauri::command]
-pub fn get_engine_state(
+pub async fn get_engine_state(
     webview: Webview,
     state: State<'_, AppState>,
 ) -> Result<EngineState, String> {
@@ -139,7 +139,7 @@ pub fn get_engine_state(
 }
 
 #[tauri::command]
-pub fn save_config(
+pub async fn save_config(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -165,7 +165,7 @@ pub fn save_config(
 }
 
 #[tauri::command]
-pub fn list_profiles(
+pub async fn list_profiles(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -177,7 +177,7 @@ pub fn list_profiles(
 }
 
 #[tauri::command]
-pub fn select_profile(
+pub async fn select_profile(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -227,7 +227,7 @@ pub fn select_profile(
 }
 
 #[tauri::command]
-pub fn delete_profile(webview: Webview, app: AppHandle, name: String) -> Result<(), String> {
+pub async fn delete_profile(webview: Webview, app: AppHandle, name: String) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main"])?;
     let app_data = profiles::gazedesk_data_dir(&app)?;
     profiles::delete_profile(&app_data, &name)
@@ -261,7 +261,7 @@ pub fn cancel_switch_capture(webview: Webview, state: State<'_, AppState>) -> Re
 }
 
 #[tauri::command]
-pub fn start_calibration(
+pub async fn start_calibration(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -291,13 +291,18 @@ pub fn start_calibration(
         }
         engine.start_calibration(target_rect, now)
     };
-    windows::open_calibration_window(&app, target_rect)?;
+    let app_win = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        windows::open_calibration_window(&app_win, target_rect)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("calibration_point", &event);
     Ok(event)
 }
 
 #[tauri::command]
-pub fn cancel_calibration(
+pub async fn cancel_calibration(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -306,12 +311,16 @@ pub fn cancel_calibration(
     if let Some(ev) = state.engine.lock().cancel_calibration() {
         let _ = app.emit("calibration_point", ev);
     }
-    windows::close_window_if_open(&app, "calibration");
+    let app_win = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::close_window_if_open(&app_win, "calibration");
+    })
+    .await;
     Ok(())
 }
 
 #[tauri::command]
-pub fn quick_correction(
+pub async fn quick_correction(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -320,13 +329,17 @@ pub fn quick_correction(
     let rect = WinScreenInfo::new().primary_monitor().rect;
     let now = state.now_s();
     let ev = state.engine.lock().start_quick_correction(rect, now);
-    let _ = windows::open_calibration_window(&app, rect);
+    let app_win = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::open_calibration_window(&app_win, rect)
+    })
+    .await;
     let _ = app.emit("calibration_point", &ev);
     Ok(ev)
 }
 
 #[tauri::command]
-pub fn set_mode(
+pub async fn set_mode(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -343,7 +356,7 @@ pub fn set_mode(
 }
 
 #[tauri::command]
-pub fn selector_choose(
+pub async fn selector_choose(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -360,7 +373,11 @@ pub fn selector_choose(
         let rect = WinScreenInfo::new().primary_monitor().rect;
         let now = state.now_s();
         let ev = state.engine.lock().start_quick_correction(rect, now);
-        let _ = windows::open_calibration_window(&app, rect);
+        let app_win = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            windows::open_calibration_window(&app_win, rect)
+        })
+        .await;
         let _ = app.emit("calibration_point", ev);
     }
     state.execute_actions(&actions);
@@ -370,13 +387,18 @@ pub fn selector_choose(
     let snap = state.snapshot_state();
     state.set_hooks_paused(snap.paused);
     let primary = WinScreenInfo::new().primary_monitor().rect;
-    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let app_win = app.clone();
+    let snap_win = snap.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::sync_aux_windows_from_state(&app_win, &snap_win, primary);
+    })
+    .await;
     let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
 #[tauri::command]
-pub fn keyboard_key(
+pub async fn keyboard_key(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -396,7 +418,11 @@ pub fn keyboard_key(
 }
 
 #[tauri::command]
-pub fn pause(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn pause(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main", "selector", "keyboard"])?;
     let (actions, snap) = {
         let mut engine = state.engine.lock();
@@ -407,13 +433,22 @@ pub fn pause(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Re
     state.set_hooks_paused(snap.paused);
     state.execute_actions(&actions);
     let primary = WinScreenInfo::new().primary_monitor().rect;
-    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let app_win = app.clone();
+    let snap_win = snap.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::sync_aux_windows_from_state(&app_win, &snap_win, primary);
+    })
+    .await;
     let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
 #[tauri::command]
-pub fn resume(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn resume(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     ensure_allowed_window(&webview, &["main", "selector", "keyboard"])?;
     let snap = {
         let mut engine = state.engine.lock();
@@ -422,13 +457,18 @@ pub fn resume(webview: Webview, app: AppHandle, state: State<'_, AppState>) -> R
     };
     state.set_hooks_paused(snap.paused);
     let primary = WinScreenInfo::new().primary_monitor().rect;
-    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let app_win = app.clone();
+    let snap_win = snap.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::sync_aux_windows_from_state(&app_win, &snap_win, primary);
+    })
+    .await;
     let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
 #[tauri::command]
-pub fn confirm_risky(
+pub async fn confirm_risky(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -445,7 +485,7 @@ pub fn confirm_risky(
 }
 
 #[tauri::command]
-pub fn magnifier_click(
+pub async fn magnifier_click(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -461,7 +501,12 @@ pub fn magnifier_click(
         (actions, alerts, snap)
     };
     let primary = WinScreenInfo::new().primary_monitor().rect;
-    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let app_win = app.clone();
+    let snap_win = snap.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::sync_aux_windows_from_state(&app_win, &snap_win, primary);
+    })
+    .await;
     state.execute_actions(&actions);
     for alert in alerts {
         let _ = app.emit("system_alert", alert);
@@ -471,7 +516,7 @@ pub fn magnifier_click(
 }
 
 #[tauri::command]
-pub fn magnifier_dismiss(
+pub async fn magnifier_dismiss(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -483,13 +528,18 @@ pub fn magnifier_dismiss(
         engine.state().clone()
     };
     let primary = WinScreenInfo::new().primary_monitor().rect;
-    windows::sync_aux_windows_from_state(&app, &snap, primary);
+    let app_win = app.clone();
+    let snap_win = snap.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        windows::sync_aux_windows_from_state(&app_win, &snap_win, primary);
+    })
+    .await;
     let _ = app.emit("engine_state", snap);
     Ok(())
 }
 
 #[tauri::command]
-pub fn quit_app(
+pub async fn quit_app(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,

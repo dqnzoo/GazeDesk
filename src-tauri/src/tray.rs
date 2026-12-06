@@ -58,79 +58,91 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
         })
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "start_stop" => {
-                let state = app.state::<AppState>();
-                let (actions, snap) = {
-                    let mut engine = state.engine.lock();
-                    let actions = if engine.state().paused {
-                        engine.resume();
-                        Vec::new()
-                    } else {
-                        engine.pause()
-                    };
-                    let snap = engine.state().clone();
-                    (actions, snap)
-                };
-                state.set_hooks_paused(snap.paused);
-                state.execute_actions(&actions);
-                let primary = WinScreenInfo::new().primary_monitor().rect;
-                windows::sync_aux_windows_from_state(app, &snap, primary);
-                let _ = app.emit("engine_state", snap);
-            }
-            "pause" => {
-                let state = app.state::<AppState>();
-                let (actions, snap) = {
-                    let mut engine = state.engine.lock();
-                    let actions = engine.pause();
-                    let snap = engine.state().clone();
-                    (actions, snap)
-                };
-                state.set_hooks_paused(snap.paused);
-                state.execute_actions(&actions);
-                let primary = WinScreenInfo::new().primary_monitor().rect;
-                windows::sync_aux_windows_from_state(app, &snap, primary);
-                let _ = app.emit("engine_state", snap);
-            }
-            "quick_correction" => {
-                let state = app.state::<AppState>();
-                let rect = WinScreenInfo::new().primary_monitor().rect;
-                let now = state.now_s();
-                let ev = state.engine.lock().start_quick_correction(rect, now);
-                let _ = windows::open_calibration_window(app, rect);
-                let _ = app.emit("calibration_point", ev);
-            }
-            "undo" => {
-                let state = app.state::<AppState>();
-                let (actions, alerts, snap) = {
-                    let mut engine = state.engine.lock();
-                    let actions = engine.undo_last();
-                    let alerts = engine.take_alerts();
-                    let snap = engine.state().clone();
-                    (actions, alerts, snap)
-                };
-                state.execute_actions(&actions);
-                for alert in alerts {
-                    let _ = app.emit("system_alert", alert);
+        .on_menu_event(|app, event| {
+            let app_handle = app.clone();
+            match event.id.as_ref() {
+                "start_stop" => {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = app_handle.state::<AppState>();
+                        let (actions, snap) = {
+                            let mut engine = state.engine.lock();
+                            let actions = if engine.state().paused {
+                                engine.resume();
+                                Vec::new()
+                            } else {
+                                engine.pause()
+                            };
+                            let snap = engine.state().clone();
+                            (actions, snap)
+                        };
+                        state.set_hooks_paused(snap.paused);
+                        state.execute_actions(&actions);
+                        let primary = WinScreenInfo::new().primary_monitor().rect;
+                        windows::sync_aux_windows_from_state(&app_handle, &snap, primary);
+                        let _ = app_handle.emit("engine_state", snap);
+                    });
                 }
-                let _ = app.emit("engine_state", snap);
-            }
-            "settings" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
+                "pause" => {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = app_handle.state::<AppState>();
+                        let (actions, snap) = {
+                            let mut engine = state.engine.lock();
+                            let actions = engine.pause();
+                            let snap = engine.state().clone();
+                            (actions, snap)
+                        };
+                        state.set_hooks_paused(snap.paused);
+                        state.execute_actions(&actions);
+                        let primary = WinScreenInfo::new().primary_monitor().rect;
+                        windows::sync_aux_windows_from_state(&app_handle, &snap, primary);
+                        let _ = app_handle.emit("engine_state", snap);
+                    });
                 }
+                "quick_correction" => {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = app_handle.state::<AppState>();
+                        let rect = WinScreenInfo::new().primary_monitor().rect;
+                        let now = state.now_s();
+                        let ev = state.engine.lock().start_quick_correction(rect, now);
+                        let _ = windows::open_calibration_window(&app_handle, rect);
+                        let _ = app_handle.emit("calibration_point", ev);
+                    });
+                }
+                "undo" => {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = app_handle.state::<AppState>();
+                        let (actions, alerts, snap) = {
+                            let mut engine = state.engine.lock();
+                            let actions = engine.undo_last();
+                            let alerts = engine.take_alerts();
+                            let snap = engine.state().clone();
+                            (actions, alerts, snap)
+                        };
+                        state.execute_actions(&actions);
+                        for alert in alerts {
+                            let _ = app_handle.emit("system_alert", alert);
+                        }
+                        let _ = app_handle.emit("engine_state", snap);
+                    });
+                }
+                "settings" => {
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.show();
+                        let _ = win.unminimize();
+                        let _ = win.set_focus();
+                    }
+                }
+                "quit" => {
+                    let state = app_handle.state::<AppState>();
+                    state
+                        .shutdown
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    state.set_hooks_paused(true);
+                    state.release_all_now();
+                    app_handle.exit(0);
+                }
+                _ => {}
             }
-            "quit" => {
-                let state = app.state::<AppState>();
-                state
-                    .shutdown
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                state.release_all_now();
-                app.exit(0);
-            }
-            _ => {}
         })
         .build(app)?;
 
