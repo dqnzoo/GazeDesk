@@ -130,6 +130,22 @@ export function MainApp() {
         <div className="flex flex-wrap items-center" style={{ gap: tokens.gapPx }}>
           <button
             type="button"
+            data-testid="main-toggle-guide-btn"
+            onClick={() => setShowGuide((v) => !v)}
+            style={{
+              minWidth: tokens.minTargetPx,
+              minHeight: tokens.minTargetPx,
+              backgroundColor: tokens.palette.surface,
+              borderColor: tokens.palette.border,
+              color: tokens.palette.text,
+            }}
+            className="rounded-xl border px-4 text-sm font-semibold"
+          >
+            {showGuide ? 'Hide Guide' : 'How to Use'}
+          </button>
+
+          <button
+            type="button"
             data-testid="main-quick-correction-btn"
             onClick={() => void quickCorrection()}
             style={{
@@ -211,18 +227,30 @@ export function MainApp() {
               Dismiss
             </button>
           </div>
-          <div className="grid gap-2 pt-1 text-xs sm:grid-cols-3">
+          <div className="grid gap-2 pt-1 text-xs sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
-              <strong>1. Setup Coach:</strong> Center your face in the mirrored preview until
-              quality is &ge;75%.
+              <strong>1. Setup Coach:</strong> Check your webcam preview below until Tracking Quality
+              is &ge;75%.
             </div>
             <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
-              <strong>2. Calibrate:</strong> Run 9-point calibration and check the regional accuracy
-              heatmap.
+              <strong>2. Calibrate:</strong> Open{' '}
+              <button
+                type="button"
+                onClick={() => setTab('calibration')}
+                className="underline font-semibold"
+              >
+                Calibration &amp; Heatmap
+              </button>{' '}
+              and click <strong>Start Calibration</strong> (look at each shrinking dot; Esc cancels).
             </div>
             <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
-              <strong>3. Control:</strong> Dwell or press Switch A to click; use Switch B or Selector
-              to change modes.
+              <strong>3. Start Control:</strong> Click <strong>Resume</strong> (top-right). Dwell
+              ~0.9s on a target or press Switch A/B to click &amp; switch modes.
+            </div>
+            <div className="rounded-lg border p-2.5" style={{ borderColor: tokens.palette.border }}>
+              <strong>4. Pause Anytime:</strong> Click <strong>Pause</strong> or press{' '}
+              <strong>{effectiveConfig.safety.panicHotkey}</strong> to freeze &amp; release all
+              inputs.
             </div>
           </div>
         </section>
