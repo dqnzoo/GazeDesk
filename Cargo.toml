@@ -3,7 +3,7 @@ members = [
     "crates/gazedesk-core",
     "crates/gazedesk-platform",
     "crates/gazedesk-sim",
-    "src-tauri",
+    "crates/gazedesk-native",
 ]
 resolver = "2"
 
@@ -18,11 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 thiserror = "2"
-anyhow = "1"
 rand = "0.8"
 arc-swap = "1"
 parking_lot = "0.12"
-crossbeam-channel = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
@@ -42,9 +40,5 @@ windows = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Media",
 ] }
-tauri = { version = "2.13", features = ["tray-icon"] }
-tauri-build = "2.8"
-tauri-plugin-single-instance = "2.5"
-tauri-plugin-autostart = "2.7"
 gazedesk-core = { path = "crates/gazedesk-core" }
 gazedesk-platform = { path = "crates/gazedesk-platform" }
