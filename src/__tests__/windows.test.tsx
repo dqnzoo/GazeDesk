@@ -21,6 +21,7 @@ let onScaleChangedHandler: ((data: { scaleFactor: number }) => void) | null = nu
 const invoke = vi.fn((cmd: string) => {
   if (cmd === 'get_config') return Promise.resolve(DEFAULT_CONFIG);
   if (cmd === 'get_engine_state') return Promise.resolve(DEFAULT_ENGINE_STATE);
+  if (cmd === 'get_camera_devices') return Promise.resolve([]);
   if (cmd === 'list_profiles') {
     return Promise.resolve([
       {
@@ -48,6 +49,7 @@ function resetStore(overrides: Partial<EngineState> = {}) {
     lastAlert: null,
     switchCaptured: null,
     cameraEvent: null,
+    cameraDevices: [],
   });
 }
 
@@ -333,5 +335,41 @@ describe('Window UI components from mocked EngineState / IPC', () => {
 
     const heatmap = await screen.findByTestId('calibration-heatmap');
     expect(heatmap.textContent).toContain('Overall Median Error: N/A');
+  });
+
+  it('SetupCoachPanel lists discovered cameras and saves selected external USB camera immediately', async () => {
+    render(<MainApp />);
+
+    await waitFor(() => {
+      expect(listeners.has('camera_devices')).toBe(true);
+    });
+
+    listeners.get('camera_devices')?.([
+      { deviceId: 'cam-internal', label: 'Integrated Webcam' },
+      { deviceId: 'usb-ext-1', label: 'Logitech StreamCam USB' },
+    ]);
+
+    const select = (await screen.findByTestId('coach-camera-device-select')) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.options.length).toBe(3);
+    });
+
+    fireEvent.change(select, { target: { value: 'usb-ext-1' } });
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'save_config',
+        expect.objectContaining({
+          config: expect.objectContaining({
+            camera: expect.objectContaining({
+              deviceId: 'usb-ext-1',
+            }),
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('coach-camera-refresh-btn'));
+    expect(invoke).toHaveBeenCalledWith('refresh_camera_devices');
   });
 });

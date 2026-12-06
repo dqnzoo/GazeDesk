@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CameraManager } from '../vision/camera';
+import { CameraManager, enumerateVideoInputDevices } from '../vision/camera';
 import { decodeLandmarkFrame, FRAME_WIRE_LEN, NUM_LANDMARKS } from '../vision/frame_codec';
 import {
   createLocalFaceLandmarker,
@@ -200,6 +200,73 @@ describe('Vision loop, watchdog & offline model fallback', () => {
     // After 2000ms retry delay, getUserMedia is called again
     await vi.advanceTimersByTimeAsync(2000);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
+
+    manager.stop();
+  });
+
+  it('enumerateVideoInputDevices filters videoinputs and CameraManager switches devices cleanly on updateOptions', async () => {
+    const stopA = vi.fn();
+    const trackA = {
+      label: 'Integrated Webcam',
+      readyState: 'live',
+      stop: stopA,
+      getSettings: () => ({ width: 1280, height: 720, frameRate: 30 }),
+      addEventListener: vi.fn(),
+    };
+    const trackB = {
+      label: 'Logitech USB C920',
+      readyState: 'live',
+      stop: vi.fn(),
+      getSettings: () => ({ width: 1920, height: 1080, frameRate: 30 }),
+      addEventListener: vi.fn(),
+    };
+
+    const getUserMedia = vi
+      .fn()
+      .mockResolvedValueOnce({ getVideoTracks: () => [trackA], getTracks: () => [trackA] })
+      .mockResolvedValueOnce({ getVideoTracks: () => [trackB], getTracks: () => [trackB] });
+    const enumerateDevices = vi.fn().mockResolvedValue([
+      { kind: 'audioinput', deviceId: 'mic-1', label: 'Mic' },
+      { kind: 'videoinput', deviceId: 'cam-1', label: 'Integrated Webcam' },
+      { kind: 'videoinput', deviceId: 'cam-2', label: 'Logitech USB C920' },
+      { kind: 'videoinput', deviceId: 'cam-2', label: 'Duplicate' },
+    ]);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: {
+        getUserMedia,
+        enumerateDevices,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const devices = await enumerateVideoInputDevices();
+    expect(devices).toEqual([
+      { deviceId: 'cam-1', label: 'Integrated Webcam' },
+      { deviceId: 'cam-2', label: 'Logitech USB C920' },
+    ]);
+
+    const video = document.createElement('video');
+    video.play = vi.fn().mockResolvedValue(undefined);
+    const manager = new CameraManager(video);
+    await manager.start();
+
+    await manager.updateOptions({ deviceId: 'cam-2', width: 1920, height: 1080, fps: 30 });
+
+    expect(stopA).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        video: expect.objectContaining({
+          deviceId: { exact: 'cam-2' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 30 },
+        }),
+      }),
+    );
 
     manager.stop();
   });
