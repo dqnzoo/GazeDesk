@@ -1,7 +1,7 @@
 use gazedesk_core::adapt::{AdaptationManager, AdaptationSample};
 use gazedesk_core::blink::BlinkDetector;
 use gazedesk_core::calibration::generate_calibration_pattern;
-use gazedesk_core::config::{ClickConfig, Config};
+use gazedesk_core::config::{CalibrationMethod, ClickConfig, Config};
 use gazedesk_core::engine::InteractionEngine;
 use gazedesk_core::features::{feature_vector_15, FeatureExtractor};
 use gazedesk_core::model::{fit_best_model, CalibrationSample, GazeModel};
@@ -333,6 +333,7 @@ pub fn evaluate_snapping_benchmark(seed: u64) -> SnappingMetrics {
     };
     let screens = screen_info_for_rect(bounds);
     let mut cfg = Config::default();
+    cfg.calibration.mode = CalibrationMethod::EyesOnly;
     cfg.click.mode = "dwell+switch".to_owned();
     cfg.click.dwell_ms = 450;
     cfg.click.cooldown_ms = 200;
@@ -614,6 +615,7 @@ pub fn evaluate_drift_and_adaptation(seed: u64) -> DriftAdaptMetrics {
     };
     let screens = screen_info_for_rect(bounds);
     let mut cfg = Config::default();
+    cfg.calibration.mode = CalibrationMethod::EyesOnly;
     cfg.click.mode = "dwell+switch".to_owned();
     cfg.click.dwell_ms = 450;
     cfg.click.cooldown_ms = 200;
@@ -1221,6 +1223,7 @@ pub fn build_calibration_and_snap_session() -> RecordedSession {
     let dt = 1.0 / fps;
     let screens = screen_info_for_rect(bounds);
     let mut cfg = Config::default();
+    cfg.calibration.mode = CalibrationMethod::EyesOnly;
     cfg.click.mode = "dwell+switch".to_owned();
     cfg.click.dwell_ms = 500;
     cfg.click.cooldown_ms = 250;
@@ -1327,6 +1330,7 @@ pub fn build_blink_and_drift_session() -> RecordedSession {
     let dt = 1.0 / fps;
     let screens = screen_info_for_rect(bounds);
     let mut cfg = Config::default();
+    cfg.calibration.mode = CalibrationMethod::EyesOnly;
     cfg.click.mode = "blink".to_owned();
     cfg.click.long_blink_ms = 600;
 

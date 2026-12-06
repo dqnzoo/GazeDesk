@@ -372,4 +372,35 @@ describe('Window UI components from mocked EngineState / IPC', () => {
     fireEvent.click(screen.getByTestId('coach-camera-refresh-btn'));
     expect(invoke).toHaveBeenCalledWith('refresh_camera_devices');
   });
+
+  it('CalibrationPanel dispatches head_and_eye or eyes_only mode and CalibrationApp renders Stage 2 Head-Only banner', async () => {
+    render(<MainApp />);
+    fireEvent.click(screen.getByTestId('tab-calibration'));
+
+    fireEvent.click(await screen.findByTestId('calib-mode-eyes_only'));
+    fireEvent.click(screen.getByTestId('start-calibration-btn'));
+    expect(invoke).toHaveBeenCalledWith(
+      'start_calibration',
+      expect.objectContaining({ points: 9, mode: 'eyes_only' }),
+    );
+
+    cleanup();
+    render(<CalibrationApp />);
+
+    listeners.get('calibration_point')?.({
+      index: 0,
+      total: 5,
+      x: 960,
+      y: 540,
+      phase: 'reminder',
+      progress: 0.2,
+      stage: 'head_only',
+      instruction: 'Stage 2 of 2 (Head Only): Keep eyes relaxed ahead and point your nose toward the dot',
+    });
+
+    const badge = await screen.findByTestId('calibration-stage-badge');
+    expect(badge.textContent).toContain('HEAD ONLY');
+    expect(screen.getByTestId('calibration-stage-banner').textContent).toContain('Stage 2 of 2');
+    expect(screen.getByTestId('calibration-instruction').textContent).toContain('point your nose');
+  });
 });

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use gazedesk_core::config::Config;
-use gazedesk_core::features::FeatureExtractor;
+use gazedesk_core::config::{CalibrationMethod, Config};
+use gazedesk_core::features::{feature_vector_15, FeatureExtractor};
 use gazedesk_core::types::{Action, RectI32, FRAME_WIRE_LEN, LANDMARK_FLOATS};
 use gazedesk_sim::generator::{
     empty_face_frame, synthesize_landmark_frame, FramePoseParams, SyntheticGenerator,
@@ -237,6 +237,7 @@ fn replay_sample_sessions_from_tests_replay_data() {
     assert_eq!(cal_session.frames.len(), expected_cal.frames.len());
 
     let mut cal_cfg = Config::default();
+    cal_cfg.calibration.mode = CalibrationMethod::EyesOnly;
     cal_cfg.click.mode = "dwell+switch".to_owned();
     cal_cfg.click.dwell_ms = 500;
     cal_cfg.click.cooldown_ms = 250;
@@ -265,6 +266,7 @@ fn replay_sample_sessions_from_tests_replay_data() {
     assert_eq!(blink_session.frames.len(), expected_blink.frames.len());
 
     let mut blink_cfg = Config::default();
+    blink_cfg.calibration.mode = CalibrationMethod::EyesOnly;
     blink_cfg.click.mode = "blink".to_owned();
     blink_cfg.click.long_blink_ms = 600;
     let blink_report = run_recorded_session(&blink_session, blink_cfg, None);
@@ -296,4 +298,101 @@ fn generate_replay_data_files() {
     build_blink_and_drift_session()
         .save_json(&dir.join("blink_and_drift_session.json"))
         .expect("save blink_and_drift_session.json");
+}
+
+#[test]
+fn two_pass_head_and_eye_fusion_tracks_eyes_head_and_combined_gaze() {
+    use gazedesk_core::calibration::CalibrationManager;
+    use gazedesk_core::config::CalibrationConfig;
+    use gazedesk_core::types::{CalibrationPhase, Observation};
+
+    let rect = RectI32 {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let cfg = CalibrationConfig::default();
+    assert_eq!(cfg.mode, CalibrationMethod::HeadAndEye);
+
+    // Physical additive ground truth: total gaze = center + k_eye * iris + k_head * (yaw, pitch).
+    let synth_obs = |t: f64, eye_frac: (f32, f32), head_frac: (f32, f32)| -> Observation {
+        let iris_x = eye_frac.0 * 0.24;
+        let iris_y = eye_frac.1 * 0.18;
+        let yaw = head_frac.0 * 14.0;
+        let pitch = head_frac.1 * 10.0;
+        Observation {
+            t,
+            face_found: true,
+            head_pose: Some([yaw, pitch, 0.0]),
+            face_center: Some([0.50 + head_frac.0 * 0.03, 0.50 + head_frac.1 * 0.03]),
+            face_scale: Some(0.18),
+            ear: [Some(0.30), Some(0.30)],
+            iris_offset: [Some([iris_x, iris_y]), Some([iris_x, iris_y])],
+            quality: 0.95,
+        }
+    };
+
+    let mut cal = CalibrationManager::new();
+    let mut ev = cal.start(&cfg, rect, 0.0);
+    let mut t = 0.0;
+    let mut saw_eyes_stage = false;
+    let mut saw_head_stage = false;
+    let mut result = None;
+
+    while t < 45.0 && result.is_none() {
+        t += 0.033;
+        let nx = ((f64::from(ev.x) / f64::from(rect.width)) - 0.5) as f32;
+        let ny = ((f64::from(ev.y) / f64::from(rect.height)) - 0.5) as f32;
+        let stage = ev.stage.as_deref().unwrap_or("");
+        let (eye_f, head_f) = match stage {
+            "eyes_only" => {
+                saw_eyes_stage = true;
+                ((nx, ny), (0.0, 0.0))
+            }
+            "head_only" => {
+                saw_head_stage = true;
+                ((0.0, 0.0), (nx, ny))
+            }
+            _ => ((nx * 0.55, ny * 0.55), (nx * 0.45, ny * 0.45)),
+        };
+        let obs = synth_obs(t, eye_f, head_f);
+        let out = cal.step(t, Some(&obs), &cfg);
+        if let Some(next_ev) = out.point_event {
+            if next_ev.phase != CalibrationPhase::Complete {
+                ev = next_ev;
+            }
+        }
+        if let Some(res) = out.completed {
+            result = Some(res);
+        }
+    }
+
+    assert!(saw_eyes_stage, "Pass 1 (eyes_only) must run");
+    assert!(saw_head_stage, "Pass 2 (head_only) must run");
+    let cal_res = result.expect("Two-Pass calibration must complete");
+    assert!(cal_res.passed, "expected Two-Pass pass, got {cal_res:?}");
+
+    let model = cal.take_fitted_model().expect("fitted model");
+    // Verify generalization across eye-only, head-only, and combined corner targets
+    let test_cases = [
+        ((0.40f32, -0.35f32), (0.0f32, 0.0f32)), // Pure eyes
+        ((0.0, 0.0), (-0.38, 0.36)),             // Pure head
+        ((0.22, 0.20), (0.18, 0.16)),            // Combined head + eye
+    ];
+    for (eye_f, head_f) in test_cases {
+        let expected_x = 960.0 + f64::from(eye_f.0 + head_f.0) * 1920.0;
+        let expected_y = 540.0 + f64::from(eye_f.1 + head_f.1) * 1080.0;
+        let vec15 = feature_vector_15(&synth_obs(100.0, eye_f, head_f)).unwrap();
+        let (px, py, conf) = model.predict(&vec15, rect);
+        let err = (px - expected_x).hypot(py - expected_y);
+        assert!(
+            conf > 0.5,
+            "confidence too low ({conf}) for valid combined gaze"
+        );
+        assert!(
+            err < 45.0,
+            "expected < 45 px error on {eye_f:?}+{head_f:?}, got {err:.1} px"
+        );
+    }
 }

@@ -4,7 +4,7 @@ use gazedesk_core::calibration::{
     generate_calibration_pattern, generate_validation_points, reject_mad_outliers_and_median,
     CalibrationManager,
 };
-use gazedesk_core::config::{CalibrationConfig, ClickConfig, FixationConfig};
+use gazedesk_core::config::{CalibrationConfig, CalibrationMethod, ClickConfig, FixationConfig};
 use gazedesk_core::features::{
     diagnose_quality, feature_vector_15, FeatureExtractor, LEFT_EAR_INDICES, LEFT_EYE_INNER,
     LEFT_EYE_OUTER, LEFT_IRIS_CENTER, LEFT_IRIS_RING, POSE_INDICES, RIGHT_EAR_INDICES,
@@ -470,8 +470,11 @@ fn calibration_patterns_mad_rejection_validation_and_quick_correction() {
     assert_eq!(v1, v2);
     assert_eq!(v1.len(), 5);
 
-    // Full calibration run
-    let cfg = CalibrationConfig::default();
+    // Full calibration run (Single-pass EyesOnly mode fits comfortably under 25s)
+    let cfg = CalibrationConfig {
+        mode: CalibrationMethod::EyesOnly,
+        ..Default::default()
+    };
     let mut cal = CalibrationManager::new();
     let start_ev = cal.start(&cfg, rect, 0.0);
     assert_eq!(start_ev.phase, CalibrationPhase::Reminder);
