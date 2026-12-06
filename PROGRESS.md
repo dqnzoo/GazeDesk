@@ -1,8 +1,8 @@
 # GazeDesk Implementation Progress (`PROGRESS.md`)
 
 **Project Root:** `d:\Deep Proj\Anti_Gravity_Workspace\GazeDesk`
-**Last Updated:** 2026-12-05
-**Current Phase:** Wave 1c Complete (Milestone C) -> Running Final Gate 1 & Gate 2 Verification
+**Last Updated:** 2026-12-06
+**Current Phase:** Complete — All Milestones (Wave 0–1c) & Gate 1/Gate 2 Verification Passed
 
 ---
 
@@ -15,7 +15,7 @@
 - [x] **`gazedesk-platform` & `gazedesk-sim`:** Compilable trait stubs (`injector`, `uia`, `rawinput`, `hooks`, `hotkeys`, `dpi` with `PerMonitorV2`, `screens` with virtual desktop metrics, `window_styles`, `capture`, `timer` RAII guard) + `gazedesk-sim` generator/recorder/runner and Criterion `pipeline` bench stub.
 - [x] **`src-tauri`:** `tauri.conf.json` (WebView2 CSP, `main` + tiny `vision` windows), `build.rs` (`AppManifest`), 7 role-scoped `capabilities/*.json`, `commands.rs` (`webview.label()` allowlists + `ingest_frame` raw binary body), `state.rs`, `windows.rs`, `tray.rs`, `profiles.rs`, panic/exit `ReleaseAll` guards, `SetProcessDpiAwarenessContext` at startup.
 - [x] **Frontend (`src/`):** `lib/{schemas.ts, ipc.ts, stores.ts, theme.ts}`, `vision/{camera.ts, landmarker.ts, frame_codec.ts, watchdog.ts}`, `windows/{main, vision, calibration, overlay, selector, keyboard, magnifier}/*`, `assets/words.txt`, `public/mediapipe/` WASM runtime copied locally, and Vitest `frame_codec` + `ConfigSchema` tests.
-- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (38 Rust tests across workspace + 20 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
+- [x] **Last Green Check:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1` exited `0` (44 Rust tests across workspace + 23 Vitest tests across 4 files + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `tsc --noEmit` + `eslint` + `vite build`).
 
 ### Wave 1a — Parallel Core Vision, Windows Runtime, and UI Implementation
 - [x] **Milestone A (`gazedesk-core` Vision, Features, Blinks, Calibration, Model, Adaptation, Filtering):**
@@ -33,12 +33,15 @@
 - [x] **Milestone C (`gazedesk-sim`, `tests/replay`, `tools/landmark_probe`):**
   - Implemented synthetic 478-landmark gaze/head-pose/blink/drift generator (`generator.rs`), landmark-only JSON & 5808-byte wire sequence recorder/replayer (`recorder.rs`), full `InteractionEngine` simulation runner (`runner.rs`), regression suite (`crates/gazedesk-sim/tests/sim_regression.rs`: 100.0% snapping accuracy >= 85%, 100.0% long-blink recall >= 95%, 0.00% natural-blink misread < 2%, drift recovery & >10% bad-refit rejection, scripted 2-switch + typing), Criterion benchmark (`benches/pipeline.rs`: ~2.85 µs `interaction_engine_tick`, ~4.39 µs full decode+tick), sample replay fixtures (`tests/replay/data/*.json`), and 478-landmark probe (`tools/landmark_probe/`).
 
+### Gate 1 & Gate 2 Hardening & Verification
+- [x] **Core, Runtime & UI Hardening:** Resolved all Gate 2 reviewer and empirical challenger findings (`predict_unclamped` off-screen 2 s auto-pause, `DwellTracker` 30 s drag timeout preservation across freezes, mode-change-safe `MouseCurrentUp`, finite failed calibration error, `MouseButtons` double-click freeze, single `engine.tick()` action execution, `magnifier` core routing & 2x lens sizing, `selector` docked/radial sizing, `Undo` core routing, calibration `model_from_json` + `ear_baseline` persistence, physical-to-CSS coordinate mapping in `overlay`/`calibration` with read-only `core:window:allow-inner-position`/`allow-scale-factor` ACLs) with dedicated Rust & Vitest regression tests.
+- [x] **Gate 1 & Gate 2:** Canonical `tools/check.ps1`, Criterion pipeline benchmark (`< 5 µs` core frame budget), `gazedesk-sim` regression thresholds, cold-start reviewer audits, and empirical safety/boundary challenger probes all passed.
+
 ---
 
 ## Pending (By Wave & Milestone)
 
-### Final Verification Gates
-- [ ] **Gate 1 & Gate 2:** Independent test-writer verification (`GATE_RESULT.md`), cold-start code/safety review shards, and empirical challenger probes.
+- *(None — all M0–M12 software milestones, docs, tests, and local atomic commits are complete. Remaining manual hardware validation items with a live webcam/switch/multi-monitor desktop are documented in `docs/hardware-checklist.md`.)*
 
 ---
 
