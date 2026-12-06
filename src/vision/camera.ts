@@ -1,4 +1,5 @@
 import { reportCameraEvent } from '../lib/ipc';
+import type { CameraDeviceInfo } from '../lib/schemas';
 
 export interface CameraOptions {
   deviceId: string | null;
@@ -20,8 +21,58 @@ export interface CameraControllerOptions {
   onStreamReady?: (stream: MediaStream) => void;
   onStreamLost?: (reason: string) => void;
   onPermissionDenied?: (detail: string) => void;
+  onDevicesChanged?: (devices: CameraDeviceInfo[]) => void;
 }
 
+export async function enumerateVideoInputDevices(): Promise<CameraDeviceInfo[]> {
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    return [];
+  }
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const seen = new Set<string>();
+    const result: CameraDeviceInfo[] = [];
+    let unnamedCount = 0;
+    for (const dev of all) {
+      if (dev.kind !== 'videoinput' || !dev.deviceId || seen.has(dev.deviceId)) {
+        continue;
+      }
+      seen.add(dev.deviceId);
+      const trimmed = dev.label.trim();
+      const label = trimmed.length > 0 ? trimmed : `Camera ${++unnamedCount}`;
+      result.push({
+        deviceId: dev.deviceId,
+        label,
+        ...(dev.groupId ? { groupId: dev.groupId } : {}),
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function isDeviceNotFoundError(err: unknown): boolean {
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = String((err as { name: unknown }).name);
+    if (name === 'OverconstrainedError' || name === 'NotFoundError') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatStartedDetail(track: MediaStreamTrack | undefined, opts: CameraOptions): string {
+  const settings = typeof track?.getSettings === 'function' ? track.getSettings() : undefined;
+  const w = typeof settings?.width === 'number' && settings.width > 0 ? settings.width : opts.width;
+  const h = typeof settings?.height === 'number' && settings.height > 0 ? settings.height : opts.height;
+  const fps =
+    typeof settings?.frameRate === 'number' && settings.frameRate > 0
+      ? Math.round(settings.frameRate)
+      : opts.fps;
+  const label = track?.label?.trim();
+  return label ? `${label} (${w}x${h}@${fps})` : `${w}x${h}@${fps}`;
+}
 function isPermissionDeniedError(err: unknown): boolean {
   if (err && typeof err === 'object') {
     const name = 'name' in err ? String((err as { name: unknown }).name) : '';
@@ -94,7 +145,7 @@ export async function startCameraStream(
 
 export class CameraManager {
   private readonly videoEl: HTMLVideoElement;
-  private readonly cameraOptions: CameraOptions;
+  private cameraOptions: CameraOptions;
   private readonly retryDelayMs: number;
   private readonly callbacks: Omit<CameraControllerOptions, 'camera' | 'retryDelayMs'>;
 
@@ -102,6 +153,7 @@ export class CameraManager {
   private currentStream: MediaStream | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private connecting = false;
+  private connectGeneration = 0;
   private deviceChangeListener: (() => void) | null = null;
 
   constructor(videoEl: HTMLVideoElement, opts: CameraControllerOptions = {}) {
@@ -112,17 +164,24 @@ export class CameraManager {
       onStreamReady: opts.onStreamReady,
       onStreamLost: opts.onStreamLost,
       onPermissionDenied: opts.onPermissionDenied,
+      onDevicesChanged: opts.onDevicesChanged,
     };
+  }
+
+  public getOptions(): CameraOptions {
+    return { ...this.cameraOptions };
   }
 
   public async start(): Promise<void> {
     this.active = true;
     this.attachDeviceChangeListener();
+    void this.notifyDevicesChanged();
     await this.attemptConnect();
   }
 
   public stop(): void {
     this.active = false;
+    this.connectGeneration++;
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
@@ -131,10 +190,43 @@ export class CameraManager {
     this.stopCurrentStream();
   }
 
+  public async updateOptions(next: Partial<CameraOptions>): Promise<void> {
+    const merged: CameraOptions = { ...this.cameraOptions, ...next };
+    if (
+      merged.deviceId === this.cameraOptions.deviceId &&
+      merged.width === this.cameraOptions.width &&
+      merged.height === this.cameraOptions.height &&
+      merged.fps === this.cameraOptions.fps
+    ) {
+      return;
+    }
+    this.cameraOptions = merged;
+    if (!this.active) return;
+
+    this.connectGeneration++;
+    this.connecting = false;
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.stopCurrentStream();
+    this.callbacks.onStreamLost?.('Switching camera configuration');
+    await this.attemptConnect();
+  }
+
+  private async notifyDevicesChanged(): Promise<void> {
+    if (!this.callbacks.onDevicesChanged) return;
+    const devices = await enumerateVideoInputDevices();
+    if (this.active) {
+      this.callbacks.onDevicesChanged(devices);
+    }
+  }
+
   private attachDeviceChangeListener(): void {
     if (this.deviceChangeListener || !navigator.mediaDevices?.addEventListener) return;
     this.deviceChangeListener = () => {
       if (!this.active) return;
+      void this.notifyDevicesChanged();
       const tracks = this.currentStream?.getVideoTracks() ?? [];
       const hasLiveTrack = tracks.some((t) => t.readyState === 'live');
       if (!hasLiveTrack) {
@@ -181,6 +273,7 @@ export class CameraManager {
   private async attemptConnect(): Promise<void> {
     if (!this.active || this.connecting) return;
     this.connecting = true;
+    const gen = this.connectGeneration;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         await reportCameraEvent({
@@ -192,20 +285,19 @@ export class CameraManager {
         return;
       }
 
+      const opts = this.cameraOptions;
       const constraints: MediaStreamConstraints = {
         video: {
-          deviceId: this.cameraOptions.deviceId
-            ? { exact: this.cameraOptions.deviceId }
-            : undefined,
-          width: { ideal: this.cameraOptions.width },
-          height: { ideal: this.cameraOptions.height },
-          frameRate: { ideal: this.cameraOptions.fps },
+          deviceId: opts.deviceId ? { exact: opts.deviceId } : undefined,
+          width: { ideal: opts.width },
+          height: { ideal: opts.height },
+          frameRate: { ideal: opts.fps },
         },
         audio: false,
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      if (!this.active) {
+      if (!this.active || gen !== this.connectGeneration) {
         for (const t of stream.getTracks()) t.stop();
         return;
       }
@@ -226,20 +318,25 @@ export class CameraManager {
       track.addEventListener(
         'ended',
         () => {
-          if (!this.active) return;
+          if (!this.active || gen !== this.connectGeneration) return;
           void this.handleLost('Video track ended');
         },
         { once: true },
       );
 
+      void this.notifyDevicesChanged();
       await reportCameraEvent({
         kind: 'started',
-        detail: `${this.cameraOptions.width}x${this.cameraOptions.height}@${this.cameraOptions.fps}`,
+        detail: formatStartedDetail(track, opts),
       });
       this.callbacks.onStreamReady?.(stream);
     } catch (err) {
-      if (!this.active) return;
-      const msg = err instanceof Error ? err.message : String(err);
+      if (!this.active || gen !== this.connectGeneration) return;
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg =
+        this.cameraOptions.deviceId && isDeviceNotFoundError(err)
+          ? `Selected external camera not connected or busy (${rawMsg})`
+          : rawMsg;
       if (isPermissionDeniedError(err)) {
         await reportCameraEvent({ kind: 'permissionDenied', detail: msg });
         this.callbacks.onPermissionDenied?.(msg);
@@ -249,7 +346,9 @@ export class CameraManager {
         this.scheduleRetry();
       }
     } finally {
-      this.connecting = false;
+      if (gen === this.connectGeneration) {
+        this.connecting = false;
+      }
     }
   }
 }

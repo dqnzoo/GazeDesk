@@ -203,6 +203,25 @@ export const SwitchBindingSchema = z.object({
   action: z.string().min(1),
 });
 
+export const CameraDeviceInfoSchema = z.object({
+  deviceId: z.string(),
+  label: z.string(),
+  groupId: z.string().optional(),
+});
+
+export const CAMERA_RESOLUTION_PRESETS: Array<{
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  fps: number;
+}> = [
+  { id: '1280x720@30', label: '720p • 30 fps (Recommended)', width: 1280, height: 720, fps: 30 },
+  { id: '1920x1080@30', label: '1080p • 30 fps (High Detail)', width: 1920, height: 1080, fps: 30 },
+  { id: '1280x720@60', label: '720p • 60 fps (Low Latency)', width: 1280, height: 720, fps: 60 },
+  { id: '640x480@30', label: '480p • 30 fps (Low CPU)', width: 640, height: 480, fps: 30 },
+];
+
 export const ConfigSchema = z
   .object({
     profile: z.string().min(1),
@@ -327,6 +346,7 @@ export type CameraEventKind = z.infer<typeof CameraEventKindSchema>;
 export type EngineState = z.infer<typeof EngineStateSchema>;
 export type Config = z.infer<typeof ConfigSchema>;
 export type CameraEvent = z.infer<typeof CameraEventSchema>;
+export type CameraDeviceInfo = z.infer<typeof CameraDeviceInfoSchema>;
 export type CalibrationPointEvent = z.infer<typeof CalibrationPointEventSchema>;
 export type CalibrationResult = z.infer<typeof CalibrationResultSchema>;
 export type TrackingQualityEvent = z.infer<typeof TrackingQualityEventSchema>;

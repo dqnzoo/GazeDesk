@@ -1,7 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { setPreviewActive } from '../../lib/ipc';
-import type { CameraEvent, QualityIssue, TrackingQualityEvent, VisionPreviewFrame } from '../../lib/schemas';
+import type {
+  CameraDeviceInfo,
+  CameraEvent,
+  Config,
+  QualityIssue,
+  TrackingQualityEvent,
+  VisionPreviewFrame,
+} from '../../lib/schemas';
 import type { AccessibilityTokens } from '../../lib/theme';
+import { CameraSelector } from './CameraSelector';
 
 const ISSUE_ADVICE: Record<QualityIssue, { title: string; tip: string }> = {
   light: {
@@ -31,6 +39,10 @@ interface SetupCoachPanelProps {
   quality: TrackingQualityEvent | null;
   preview: VisionPreviewFrame | null;
   cameraEvent: CameraEvent | null;
+  cameraConfig: Config['camera'];
+  cameraDevices: CameraDeviceInfo[];
+  onChangeCamera: (next: Config['camera']) => void;
+  onRefreshCameras: () => void;
   previewEnabled: boolean;
   onTogglePreview: (enabled: boolean) => void;
 }
@@ -40,6 +52,10 @@ export function SetupCoachPanel({
   quality,
   preview,
   cameraEvent,
+  cameraConfig,
+  cameraDevices,
+  onChangeCamera,
+  onRefreshCameras,
   previewEnabled,
   onTogglePreview,
 }: SetupCoachPanelProps) {
@@ -117,6 +133,15 @@ export function SetupCoachPanel({
             {previewEnabled ? 'Pause Preview' : 'Show Preview'}
           </button>
         </div>
+
+        <CameraSelector
+          tokens={tokens}
+          value={cameraConfig}
+          devices={cameraDevices}
+          onChange={onChangeCamera}
+          onRefresh={onRefreshCameras}
+          testIdPrefix="coach-camera"
+        />
 
         <div
           className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border"

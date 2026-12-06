@@ -94,9 +94,12 @@ const MIME_BY_EXT: Record<string, string> = {
 
 const COMMAND_ALLOWED_WINDOWS: Record<string, string[]> = {
   report_camera_event: ['vision'],
+  report_camera_devices: ['vision'],
   send_preview_frame: ['vision'],
   get_preview_active: ['vision'],
-  get_config: ['main'],
+  get_camera_devices: ['main'],
+  refresh_camera_devices: ['main'],
+  get_config: ['main', 'vision'],
   get_engine_state: ['main'],
   save_config: ['main'],
   list_profiles: ['main'],
@@ -164,6 +167,7 @@ let nativeEngine: NativeGazeDeskInstance | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let currentPaused = true;
+let availableCameras: Array<{ deviceId: string; label: string; groupId?: string }> = [];
 
 function windowEntryUrl(entry: string): string {
   if (DEV_URL) {
@@ -794,6 +798,29 @@ function setupIpc(): void {
       case 'report_camera_event':
         engine.reportCameraEvent(JSON.stringify(payload?.event));
         return undefined;
+      case 'report_camera_devices': {
+        const rawList = Array.isArray(payload?.devices) ? payload.devices : [];
+        availableCameras = rawList
+          .filter(
+            (d): d is { deviceId: string; label?: unknown; groupId?: unknown } =>
+              Boolean(d) && typeof d === 'object' && typeof d.deviceId === 'string' && d.deviceId.length > 0,
+          )
+          .map((d, idx) => ({
+            deviceId: d.deviceId,
+            label:
+              typeof d.label === 'string' && d.label.trim().length > 0
+                ? d.label.trim()
+                : `Camera ${idx + 1}`,
+            ...(typeof d.groupId === 'string' && d.groupId.length > 0 ? { groupId: d.groupId } : {}),
+          }));
+        sendEventToWindow('main', 'camera_devices', availableCameras);
+        return undefined;
+      }
+      case 'get_camera_devices':
+        return availableCameras;
+      case 'refresh_camera_devices':
+        sendEventToWindow('vision', 'refresh_camera_devices', null);
+        return undefined;
       case 'send_preview_frame':
         engine.sendPreviewFrame(JSON.stringify(payload?.frame));
         return undefined;
@@ -803,12 +830,32 @@ function setupIpc(): void {
         return JSON.parse(engine.getConfigJson());
       case 'get_engine_state':
         return JSON.parse(engine.getEngineStateJson());
-      case 'save_config':
-        return JSON.parse(engine.saveConfigJson(JSON.stringify(payload?.config)));
+      case 'save_config': {
+        const warnings = JSON.parse(engine.saveConfigJson(JSON.stringify(payload?.config)));
+        try {
+          const updated = JSON.parse(engine.getConfigJson()) as { camera?: unknown };
+          if (updated?.camera) {
+            sendEventToWindow('vision', 'camera_config', updated.camera);
+          }
+        } catch {
+          // Ignore sync parse errors
+        }
+        return warnings;
+      }
       case 'list_profiles':
         return JSON.parse(engine.listProfilesJson());
-      case 'select_profile':
-        return JSON.parse(engine.selectProfileJson(String(payload?.name ?? '')));
+      case 'select_profile': {
+        const info = JSON.parse(engine.selectProfileJson(String(payload?.name ?? '')));
+        try {
+          const updated = JSON.parse(engine.getConfigJson()) as { camera?: unknown };
+          if (updated?.camera) {
+            sendEventToWindow('vision', 'camera_config', updated.camera);
+          }
+        } catch {
+          // Ignore sync parse errors
+        }
+        return info;
+      }
       case 'delete_profile':
         engine.deleteProfile(String(payload?.name ?? ''));
         return undefined;

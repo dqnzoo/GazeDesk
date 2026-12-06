@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   confirmRisky,
+  getCameraDevices,
   getConfig,
   getEngineState,
   listProfiles,
   onCalibrationPoint,
   onCalibrationResult,
+  onCameraDevices,
   onCameraEvent,
   onEngineState,
   onSwitchCaptured,
@@ -15,9 +17,11 @@ import {
   pauseEngine,
   quickCorrection,
   quitApp,
+  refreshCameraDevices,
   resumeEngine,
+  saveConfig,
 } from '../../lib/ipc';
-import { DEFAULT_CONFIG, type ProfileInfo } from '../../lib/schemas';
+import { DEFAULT_CONFIG, type Config, type ProfileInfo } from '../../lib/schemas';
 import { useGazeDeskStore } from '../../lib/stores';
 import { getAccessibilityTokens } from '../../lib/theme';
 import { CalibrationPanel } from './CalibrationPanel';
@@ -37,6 +41,7 @@ export function MainApp() {
   const switchCaptured = useGazeDeskStore((s) => s.switchCaptured);
   const lastAlert = useGazeDeskStore((s) => s.lastAlert);
   const cameraEvent = useGazeDeskStore((s) => s.cameraEvent);
+  const cameraDevices = useGazeDeskStore((s) => s.cameraDevices);
 
   const setConfig = useGazeDeskStore((s) => s.setConfig);
   const setEngineState = useGazeDeskStore((s) => s.setEngineState);
@@ -47,6 +52,7 @@ export function MainApp() {
   const setSwitchCaptured = useGazeDeskStore((s) => s.setSwitchCaptured);
   const setLastAlert = useGazeDeskStore((s) => s.setLastAlert);
   const setCameraEvent = useGazeDeskStore((s) => s.setCameraEvent);
+  const setCameraDevices = useGazeDeskStore((s) => s.setCameraDevices);
 
   const [tab, setTab] = useState<MainTab>('coach');
   const [previewEnabled, setPreviewEnabled] = useState(true);
@@ -55,15 +61,17 @@ export function MainApp() {
   const [calibPointsOverride, setCalibPointsOverride] = useState<4 | 9 | 13 | null>(null);
 
   const refreshData = useCallback(async () => {
-    const [cfg, profs, eng] = await Promise.all([
+    const [cfg, profs, eng, cams] = await Promise.all([
       getConfig().catch(() => null),
       listProfiles().catch(() => null),
       getEngineState().catch(() => null),
+      getCameraDevices().catch(() => null),
     ]);
     if (cfg) setConfig(cfg);
     if (profs) setProfiles(profs);
     if (eng && typeof eng === 'object' && 'paused' in eng) setEngineState(eng);
-  }, [setConfig, setEngineState]);
+    if (Array.isArray(cams)) setCameraDevices(cams);
+  }, [setCameraDevices, setConfig, setEngineState]);
 
   useEffect(() => {
     void refreshData();
@@ -76,6 +84,7 @@ export function MainApp() {
       onSwitchCaptured(setSwitchCaptured),
       onSystemAlert(setLastAlert),
       onCameraEvent(setCameraEvent),
+      onCameraDevices(setCameraDevices),
     ];
     return () => {
       for (const p of unsubs) {
@@ -92,9 +101,25 @@ export function MainApp() {
     setSwitchCaptured,
     setLastAlert,
     setCameraEvent,
+    setCameraDevices,
   ]);
 
   const effectiveConfig = config ?? DEFAULT_CONFIG;
+
+  const handleChangeCamera = useCallback(
+    (nextCamera: Config['camera']) => {
+      const nextConfig: Config = { ...effectiveConfig, camera: nextCamera };
+      setConfig(nextConfig);
+      void saveConfig(nextConfig).catch((err) => {
+        setLastAlert({
+          level: 'error',
+          code: 'CAMERA_CONFIG_SAVE_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+    },
+    [effectiveConfig, setConfig, setLastAlert],
+  );
   const tokens = getAccessibilityTokens(
     effectiveConfig.ui.largeMode,
     effectiveConfig.ui.theme,
@@ -207,7 +232,7 @@ export function MainApp() {
             <div>
               <h2 className="text-base font-bold">Privacy-First Local Processing &amp; Quick Start</h2>
               <p className="mt-1 text-sm" style={{ color: tokens.palette.muted }}>
-                Camera frames and facial landmarks are processed 100% locally in WebView2 memory —
+                Camera frames and facial landmarks are processed 100% locally in memory —
                 no raw video is ever saved to disk or sent over any network. Press{' '}
                 <strong>{effectiveConfig.safety.panicHotkey}</strong> anytime for instant OS-level
                 pause &amp; release.
@@ -409,6 +434,10 @@ export function MainApp() {
           quality={quality}
           preview={preview}
           cameraEvent={cameraEvent}
+          cameraConfig={effectiveConfig.camera}
+          cameraDevices={cameraDevices}
+          onChangeCamera={handleChangeCamera}
+          onRefreshCameras={() => void refreshCameraDevices()}
           previewEnabled={previewEnabled}
           onTogglePreview={setPreviewEnabled}
         />
@@ -428,6 +457,8 @@ export function MainApp() {
         <SettingsPanel
           tokens={tokens}
           config={effectiveConfig}
+          cameraDevices={cameraDevices}
+          onRefreshCameras={() => void refreshCameraDevices()}
           switchCaptured={switchCaptured}
           onClearCaptured={() => setSwitchCaptured(null)}
           onConfigSaved={(saved) => {

@@ -1,6 +1,7 @@
 import type {
   CalibrationPointEvent,
   CalibrationResult,
+  CameraDeviceInfo,
   CameraEvent,
   Config,
   ConfigWarning,
@@ -87,6 +88,18 @@ export async function ingestFrameBytes(bytes: Uint8Array): Promise<void> {
 
 export async function reportCameraEvent(event: CameraEvent): Promise<void> {
   await invokeCommand('report_camera_event', { event });
+}
+
+export async function reportCameraDevices(devices: CameraDeviceInfo[]): Promise<void> {
+  await invokeCommand('report_camera_devices', { devices });
+}
+
+export async function getCameraDevices(): Promise<CameraDeviceInfo[]> {
+  return invokeCommand<CameraDeviceInfo[]>('get_camera_devices');
+}
+
+export async function refreshCameraDevices(): Promise<void> {
+  await invokeCommand('refresh_camera_devices');
 }
 
 export async function sendPreviewFrame(frame: VisionPreviewFrame): Promise<void> {
@@ -222,4 +235,16 @@ export function onSystemAlert(cb: (ev: SystemAlert) => void): Promise<UnlistenFn
 
 export function onCameraEvent(cb: (ev: CameraEvent) => void): Promise<UnlistenFn> {
   return listenEvent<CameraEvent>('camera_event', cb);
+}
+
+export function onCameraDevices(cb: (devices: CameraDeviceInfo[]) => void): Promise<UnlistenFn> {
+  return listenEvent<CameraDeviceInfo[]>('camera_devices', cb);
+}
+
+export function onCameraConfig(cb: (camera: Config['camera']) => void): Promise<UnlistenFn> {
+  return listenEvent<Config['camera']>('camera_config', cb);
+}
+
+export function onRefreshCameraDevices(cb: () => void): Promise<UnlistenFn> {
+  return listenEvent<unknown>('refresh_camera_devices', () => cb());
 }

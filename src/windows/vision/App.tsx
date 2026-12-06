@@ -1,6 +1,14 @@
 import { useEffect, useRef } from 'react';
-import { getPreviewActive, onPreviewActive } from '../../lib/ipc';
-import { CameraManager } from '../../vision/camera';
+import {
+  getConfig,
+  getPreviewActive,
+  onCameraConfig,
+  onPreviewActive,
+  onRefreshCameraDevices,
+  reportCameraDevices,
+} from '../../lib/ipc';
+import { DEFAULT_CONFIG } from '../../lib/schemas';
+import { CameraManager, enumerateVideoInputDevices } from '../../vision/camera';
 import {
   createLocalFaceLandmarker,
   startVisionLoop,
@@ -23,6 +31,18 @@ export function VisionApp() {
       loop?.setPreviewActive(active);
     });
 
+    const unCamConfigPromise = onCameraConfig((nextCam) => {
+      if (disposed || !nextCam) return;
+      void camera?.updateOptions(nextCam);
+    });
+
+    const unRefreshDevicesPromise = onRefreshCameraDevices(() => {
+      if (disposed) return;
+      void enumerateVideoInputDevices()
+        .then((devices) => reportCameraDevices(devices))
+        .catch(() => undefined);
+    });
+
     void getPreviewActive()
       .then((active) => {
         if (disposed) return;
@@ -35,14 +55,20 @@ export function VisionApp() {
       const video = videoRef.current;
       if (!video || disposed) return;
 
-      landmarker = await createLocalFaceLandmarker();
+      const [loadedLandmarker, cfg] = await Promise.all([
+        createLocalFaceLandmarker(),
+        getConfig().catch(() => null),
+      ]);
+      landmarker = loadedLandmarker;
       if (disposed) {
         landmarker?.close();
         return;
       }
 
+      const initialCamera = cfg?.camera ?? DEFAULT_CONFIG.camera;
+
       camera = new CameraManager(video, {
-        camera: { deviceId: null, width: 1280, height: 720, fps: 30 },
+        camera: initialCamera,
         retryDelayMs: 2000,
         onStreamReady: () => {
           if (disposed || !landmarker) return;
@@ -52,6 +78,10 @@ export function VisionApp() {
         onStreamLost: () => {
           loop?.stop();
           loop = null;
+        },
+        onDevicesChanged: (devices) => {
+          if (disposed) return;
+          void reportCameraDevices(devices).catch(() => undefined);
         },
       });
 
@@ -66,6 +96,8 @@ export function VisionApp() {
       camera?.stop();
       landmarker?.close();
       void unPreviewPromise.then((unlisten) => unlisten());
+      void unCamConfigPromise.then((unlisten) => unlisten());
+      void unRefreshDevicesPromise.then((unlisten) => unlisten());
     };
   }, []);
 

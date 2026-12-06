@@ -10,6 +10,7 @@ import {
   responsivenessToFilter,
   SWITCH_ACTION_OPTIONS,
   validateConfig,
+  type CameraDeviceInfo,
   type Config,
   type ConfigWarning,
   type SwitchBinding,
@@ -20,10 +21,13 @@ import {
   type SwitchTarget,
 } from '../../lib/schemas';
 import { playChime, type AccessibilityTokens } from '../../lib/theme';
+import { CameraSelector } from './CameraSelector';
 
 interface SettingsPanelProps {
   tokens: AccessibilityTokens;
   config: Config;
+  cameraDevices: CameraDeviceInfo[];
+  onRefreshCameras: () => void;
   switchCaptured: SwitchCapturedEvent | null;
   onClearCaptured: () => void;
   onConfigSaved: (saved: Config, warnings: ConfigWarning[]) => void;
@@ -43,6 +47,8 @@ function normalizeCapturedType(sourceType: string): SwitchInputSpec['type'] {
 export function SettingsPanel({
   tokens,
   config,
+  cameraDevices,
+  onRefreshCameras,
   switchCaptured,
   onClearCaptured,
   onConfigSaved,
@@ -187,6 +193,27 @@ export function SettingsPanel({
           ))}
         </div>
       )}
+
+      <div
+        className="rounded-xl border p-4 space-y-3"
+        style={{ backgroundColor: tokens.palette.surface, borderColor: tokens.palette.border }}
+      >
+        <div>
+          <h2 className="text-lg font-bold">Camera &amp; Video Input</h2>
+          <p className="text-xs" style={{ color: tokens.palette.muted }}>
+            Select an external USB webcam or built-in camera, then click Save Settings (changes in
+            Setup Coach apply right away).
+          </p>
+        </div>
+        <CameraSelector
+          tokens={tokens}
+          value={draft.camera}
+          devices={cameraDevices}
+          onChange={(camera) => setDraft((p) => ({ ...p, camera }))}
+          onRefresh={onRefreshCameras}
+          testIdPrefix="settings-camera"
+        />
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* Dwell, Smoothing & Snapping */}
@@ -541,7 +568,28 @@ export function SettingsPanel({
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <div
+        className="rounded-xl border p-4 space-y-3"
+        style={{ backgroundColor: tokens.palette.surface, borderColor: tokens.palette.border }}
+      >
+        <div>
+          <h2 className="text-lg font-bold">Camera &amp; Video Input</h2>
+          <p className="text-xs" style={{ color: tokens.palette.muted }}>
+            Select an external USB webcam or built-in camera, then click Save Settings (changes in
+            Setup Coach apply right away).
+          </p>
+        </div>
+        <CameraSelector
+          tokens={tokens}
+          value={draft.camera}
+          devices={cameraDevices}
+          onChange={(camera) => setDraft((p) => ({ ...p, camera }))}
+          onRefresh={onRefreshCameras}
+          testIdPrefix="settings-camera"
+        />
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
           {/* Switch A */}
           <div
             className="rounded-lg border p-3 space-y-2 text-sm"
