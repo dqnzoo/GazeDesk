@@ -29,9 +29,19 @@ impl Default for CameraConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CalibrationMethod {
+    #[default]
+    HeadAndEye,
+    EyesOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalibrationConfig {
+    #[serde(default)]
+    pub mode: CalibrationMethod,
     pub points: u8,
     pub settle_ms: u32,
     pub collect_ms: u32,
@@ -41,6 +51,7 @@ pub struct CalibrationConfig {
 impl Default for CalibrationConfig {
     fn default() -> Self {
         Self {
+            mode: CalibrationMethod::HeadAndEye,
             points: 9,
             settle_ms: 350,
             collect_ms: 900,

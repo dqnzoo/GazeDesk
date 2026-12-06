@@ -218,6 +218,10 @@ pub struct CalibrationPointEvent {
     pub y: i32,
     pub phase: CalibrationPhase,
     pub progress: f32,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default)]
+    pub instruction: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

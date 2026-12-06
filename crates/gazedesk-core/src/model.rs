@@ -60,6 +60,30 @@ struct FeatureScaler {
     scale: [f64; 14],
 }
 
+/// Physical minimum standard-deviation floors for `[left_ix, left_iy, right_ix, right_iy,
+/// avg_ix, avg_iy, yaw, pitch, roll, cx, cy, scale, inv_scale, avg_ear]` so low-variance
+/// calibration poses do not amplify post-calibration head movements by 10x+.
+const MIN_FEATURE_SD: [f64; 14] = [
+    0.015, 0.012, // left_ix, left_iy
+    0.015, 0.012, // right_ix, right_iy
+    0.015, 0.012, // avg_ix, avg_iy
+    5.0, 4.0, 4.0, // yaw, pitch, roll (deg)
+    0.03, 0.03, // face_center x, y
+    0.02, 1.0,  // face_scale, 1/face_scale
+    0.03, // avg_ear
+];
+
+/// Feature-importance weights for isotropic-preventing RBF distance in `KernelRidgeModel`.
+const RBF_FEATURE_WEIGHTS: [f64; 14] = [
+    1.4, 1.4, // left eye iris
+    1.4, 1.4, // right eye iris
+    2.0, 2.0, // binocular average iris (primary gaze signal)
+    1.4, 1.4, 0.4, // head yaw, pitch, roll
+    0.8, 0.8, // face center x, y
+    0.6, 0.6, // distance scale, 1/scale
+    0.2, // ear (nuisance channel)
+];
+
 impl FeatureScaler {
     fn fit(samples: &[CalibrationSample]) -> Self {
         let mut mean = [0.0f64; 14];
@@ -90,7 +114,7 @@ impl FeatureScaler {
         for j in 0..14 {
             let v = if sum_w > 0.0 { var[j] / sum_w } else { 0.0 };
             let sd = v.sqrt();
-            scale[j] = if sd > 1e-6 { sd } else { 1.0 };
+            scale[j] = sd.max(MIN_FEATURE_SD[j]);
         }
 
         Self { mean, scale }
@@ -208,6 +232,14 @@ pub struct InteractionRidgeModel {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HeadEyeFusionModel {
+    pub bias_x: f64,
+    pub bias_y: f64,
+    params: LinearRidgeParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct KernelRidgeModel {
     pub bias_x: f64,
     pub bias_y: f64,
@@ -226,7 +258,37 @@ pub struct KernelRidgeModel {
 enum SerializedGazeModel {
     RidgePoly2(RidgeGazeModel),
     InteractionRidge(InteractionRidgeModel),
+    HeadEyeFusion(HeadEyeFusionModel),
     KernelRidgeRbf(KernelRidgeModel),
+}
+
+/// Compact 20-term physics-informed Head + Eye vector fusion basis.
+fn head_eye_fusion_expand(z: &[f64; 14]) -> Vec<f64> {
+    vec![
+        1.0,
+        // Eye-in-head normalized ray + quadratic screen perspective curvature
+        z[4],
+        z[5],
+        z[0],
+        z[1],
+        z[2],
+        z[3],
+        z[4] * z[4],
+        z[5] * z[5],
+        z[4] * z[5],
+        // Head pointing pose + position + inverse distance scale
+        z[6],
+        z[7],
+        z[8],
+        z[9],
+        z[10],
+        z[12],
+        // Head-eye & depth perspective coupling terms
+        z[4] * z[6],
+        z[5] * z[7],
+        z[4] * z[12],
+        z[5] * z[12],
+    ]
 }
 
 fn poly2_expand(z: &[f64; 14]) -> Vec<f64> {
@@ -546,11 +608,78 @@ impl GazeModel for InteractionRidgeModel {
     }
 }
 
+impl HeadEyeFusionModel {
+    pub fn fit(samples: &[CalibrationSample], lambda: f64) -> Result<Self, ModelError> {
+        let (model, _) = Self::fit_with_loocv(samples, lambda)?;
+        Ok(model)
+    }
+
+    pub fn fit_with_loocv(
+        samples: &[CalibrationSample],
+        lambda: f64,
+    ) -> Result<(Self, f64), ModelError> {
+        let (params, loocv) = fit_linear_ridge_with_loocv(samples, lambda, head_eye_fusion_expand)?;
+        Ok((
+            Self {
+                bias_x: 0.0,
+                bias_y: 0.0,
+                params,
+            },
+            loocv,
+        ))
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, ModelError> {
+        if let Ok(SerializedGazeModel::HeadEyeFusion(m)) = serde_json::from_str(json) {
+            return Ok(m);
+        }
+        serde_json::from_str(json).map_err(|e| ModelError::Serialization(e.to_string()))
+    }
+}
+
+impl GazeModel for HeadEyeFusionModel {
+    fn kind_name(&self) -> &'static str {
+        "head_eye_fusion"
+    }
+
+    fn predict(&self, features: &[f64; 15], bounds: RectI32) -> (f64, f64, f32) {
+        let (rx, ry, conf) = self.predict_unclamped(features);
+        let (cx, cy) = clamp_to_bounds(rx, ry, bounds);
+        (cx, cy, conf)
+    }
+
+    fn predict_unclamped(&self, features: &[f64; 15]) -> (f64, f64, f32) {
+        predict_linear_unclamped(
+            &self.params,
+            self.bias_x,
+            self.bias_y,
+            features,
+            head_eye_fusion_expand,
+        )
+    }
+
+    fn to_json(&self) -> Result<String, ModelError> {
+        serde_json::to_string(&SerializedGazeModel::HeadEyeFusion(self.clone()))
+            .map_err(|e| ModelError::Serialization(e.to_string()))
+    }
+
+    fn apply_bias_offset(&mut self, dx: f64, dy: f64) {
+        if dx.is_finite() && dy.is_finite() {
+            self.bias_x += dx;
+            self.bias_y += dy;
+        }
+    }
+
+    fn clone_box(&self) -> Box<dyn GazeModel> {
+        Box::new(self.clone())
+    }
+}
+
 fn sq_dist_14(a: &[f64; 14], b: &[f64; 14]) -> f64 {
     let mut sum = 0.0f64;
     for i in 0..14 {
         let d = a[i] - b[i];
-        sum += d * d;
+        sum += RBF_FEATURE_WEIGHTS[i] * d * d;
     }
     sum
 }
@@ -717,6 +846,12 @@ pub fn fit_best_model_with_loocv(
 
     let lambdas = [0.01, 0.1, 1.0, 10.0, 50.0];
     for &lambda in &lambdas {
+        if let Ok((model, score)) = HeadEyeFusionModel::fit_with_loocv(samples, lambda) {
+            if score.is_finite() && score < best_score {
+                best_score = score;
+                best_model = Some(Box::new(model));
+            }
+        }
         if let Ok((model, score)) = RidgeGazeModel::fit_with_loocv(samples, lambda) {
             if score.is_finite() && score < best_score {
                 best_score = score;
@@ -759,6 +894,7 @@ pub fn model_from_json(json: &str) -> Result<Box<dyn GazeModel>, ModelError> {
         return Ok(match tagged {
             SerializedGazeModel::RidgePoly2(m) => Box::new(m),
             SerializedGazeModel::InteractionRidge(m) => Box::new(m),
+            SerializedGazeModel::HeadEyeFusion(m) => Box::new(m),
             SerializedGazeModel::KernelRidgeRbf(m) => Box::new(m),
         });
     }

@@ -822,15 +822,9 @@ impl InteractionEngine {
                 if !cal_samples.is_empty() {
                     self.adaptation.set_calibration_samples(cal_samples, now);
                     self.state.drift_hint = false;
-                } else if res.passed {
-                    if let Some(qf) = self.calibration.quick_median_features() {
-                        self.adaptation.set_baseline_envelope(
-                            [qf[9] as f32, qf[10] as f32],
-                            qf[11] as f32,
-                            [qf[6] as f32, qf[7] as f32, qf[8] as f32],
-                        );
-                        self.state.drift_hint = false;
-                    }
+                } else if let Some(qf) = self.calibration.quick_median_features() {
+                    self.adaptation.recenter_baseline_from_features(&qf);
+                    self.state.drift_hint = false;
                 }
                 out.calibration_result = Some(res);
             }

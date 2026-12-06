@@ -206,7 +206,25 @@ fn compute_iris_offset(
         return None;
     }
 
-    let iris = landmark_xy(landmarks, iris_center_idx).or_else(|| {
+    let center = landmark_xy(landmarks, iris_center_idx);
+    let iris = if let Some(c) = center {
+        let mut wx = c[0] * 2.0;
+        let mut wy = c[1] * 2.0;
+        let mut total_w = 2.0f32;
+        for idx in iris_ring {
+            if idx == iris_center_idx {
+                continue;
+            }
+            if let Some(pt) = landmark_xy(landmarks, idx) {
+                if dist_2d(pt, c) <= eye_width * 0.35 {
+                    wx += pt[0];
+                    wy += pt[1];
+                    total_w += 1.0;
+                }
+            }
+        }
+        [wx / total_w, wy / total_w]
+    } else {
         let mut sx = 0.0f32;
         let mut sy = 0.0f32;
         let mut count = 0usize;
@@ -218,11 +236,11 @@ fn compute_iris_offset(
             }
         }
         if count > 0 {
-            Some([sx / count as f32, sy / count as f32])
+            [sx / count as f32, sy / count as f32]
         } else {
-            None
+            return None;
         }
-    })?;
+    };
 
     // Eye-axis unit basis: u along corner_a -> corner_b, v perpendicular (+90 deg in image space).
     let ux = dx / eye_width;

@@ -83,6 +83,18 @@ impl AdaptationManager {
         self.drift_detected = false;
     }
 
+    pub fn recenter_baseline_from_features(&mut self, features: &[f64; 15]) {
+        if !features[6..12].iter().all(|v| v.is_finite()) {
+            return;
+        }
+        self.baseline = Some(BaselineEnvelope {
+            face_center: [features[9] as f32, features[10] as f32],
+            face_scale: features[11] as f32,
+            head_pose: [features[6] as f32, features[7] as f32, features[8] as f32],
+        });
+        self.drift_detected = false;
+    }
+
     pub fn record_if_eligible(
         &mut self,
         sample: AdaptationSample,
