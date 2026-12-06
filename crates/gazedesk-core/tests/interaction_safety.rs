@@ -4,11 +4,13 @@ use gazedesk_core::config::{ClickConfig, Config, SnapConfig, SwitchPreset};
 use gazedesk_core::dwell::DwellTracker;
 use gazedesk_core::engine::InteractionEngine;
 use gazedesk_core::features::{
-    LEFT_EAR_INDICES, LEFT_IRIS_CENTER, LEFT_IRIS_RING, POSE_INDICES, RIGHT_EAR_INDICES,
-    RIGHT_IRIS_CENTER, RIGHT_IRIS_RING,
+    feature_vector_15, FeatureExtractor, LEFT_EAR_INDICES, LEFT_IRIS_CENTER, LEFT_IRIS_RING,
+    POSE_INDICES, RIGHT_EAR_INDICES, RIGHT_IRIS_CENTER, RIGHT_IRIS_RING,
 };
 use gazedesk_core::keyboard_predict::WordPredictor;
-use gazedesk_core::model::{GazeModel, ModelError};
+use gazedesk_core::model::{
+    CalibrationSample, GazeModel, InteractionRidgeModel, ModelError, RidgeGazeModel,
+};
 use gazedesk_core::modes::{ModeController, RADIAL_MENU_CHOICES};
 use gazedesk_core::safety::SafetyController;
 use gazedesk_core::snap::SnapScorer;
@@ -1095,6 +1097,273 @@ fn engine_cursor_modes_watchdog_offscreen_calibration_magnifier_and_undo() {
         &mut inj,
     );
     assert!(nf_eng.state().paused);
+}
+
+#[test]
+fn regression_offscreen_autopause_with_real_ridge_model_and_json_kind_check() {
+    let fx = FeatureExtractor::new();
+    let targets = [
+        (-0.20f32, -0.15f32, 200.0, 150.0),
+        (0.20f32, -0.15f32, 1720.0, 150.0),
+        (-0.20f32, 0.15f32, 200.0, 930.0),
+        (0.20f32, 0.15f32, 1720.0, 930.0),
+        (0.00f32, 0.00f32, 960.0, 540.0),
+    ];
+    let samples: Vec<CalibrationSample> = targets
+        .iter()
+        .enumerate()
+        .map(|(i, &(dx, dy, tx, ty))| {
+            let fr = make_frame(i as f64 * 0.1, dx, dy, 1.0);
+            let obs = fx.extract(&fr, None);
+            CalibrationSample::unweighted(feature_vector_15(&obs).unwrap(), tx, ty)
+        })
+        .collect();
+
+    let ridge = RidgeGazeModel::fit(&samples, 0.1).expect("fit ridge");
+    let inter = InteractionRidgeModel::fit(&samples, 0.1).expect("fit interaction");
+    let inter_json = inter.to_json().unwrap();
+    assert!(
+        RidgeGazeModel::from_json(&inter_json).is_err(),
+        "RidgeGazeModel::from_json must reject non-ridge_poly2 kind tag"
+    );
+
+    let mut engine = InteractionEngine::new(Config::default());
+    engine.set_model(Box::new(ridge));
+    let exported = engine.export_model_json().expect("export model json");
+    assert!(exported.contains("\"ridge_poly2\""));
+    assert!(RidgeGazeModel::from_json(&exported).is_ok());
+
+    let mut sw = FakeSwitchSource::new();
+    let mut el = FakeElementProvider::default();
+    let sc = FakeScreenInfo::default();
+    let mut inj = FakeInjector::new();
+
+    // Extreme iris offset pushes real RidgeGazeModel::predict_unclamped well beyond 120 px off-screen.
+    let extreme_a = make_frame(1.0, 0.85, 0.0, 1.0);
+    engine.tick(1.0, Some(&extreme_a), &mut sw, &mut el, &sc, &mut inj);
+    assert!(!engine.state().paused);
+
+    let extreme_b = make_frame(3.1, 0.85, 0.0, 1.0);
+    let out = engine.tick(3.1, Some(&extreme_b), &mut sw, &mut el, &sc, &mut inj);
+    assert!(
+        engine.state().paused,
+        "real RidgeGazeModel looking far off-screen for 2 s must auto-pause"
+    );
+    assert!(out.actions.contains(&Action::ReleaseAll));
+}
+
+#[test]
+fn regression_dwell_drag_30s_timeout_survives_blink_and_physical_mouse_override() {
+    let mut cfg = Config::default();
+    cfg.click.dwell_ms = 400;
+    cfg.click.cooldown_ms = 100;
+    cfg.safety.confirm_risky = false;
+
+    let mut engine = InteractionEngine::new(cfg);
+    engine.set_model(Box::new(FixedGazeModel {
+        x: 500.0,
+        y: 500.0,
+        conf: 0.95,
+    }));
+    engine.set_mode(InteractionMode::Drag, false);
+
+    let mut sw = FakeSwitchSource::new();
+    let mut el = FakeElementProvider::default();
+    let sc = FakeScreenInfo::default();
+    let mut inj = FakeInjector::new();
+
+    // Seed blink baseline & trigger first dwell drag MouseDown around t ~ 0.6s.
+    let mut t = 0.0;
+    for _ in 0..45 {
+        t += 0.016;
+        let f = make_frame(t, 0.0, 0.0, 1.0);
+        engine.tick(t, Some(&f), &mut sw, &mut el, &sc, &mut inj);
+    }
+    assert!(engine.state().drag_active);
+
+    // Trigger PhysicalMouseOverride freeze (calls DwellTracker::reset()) and a Blink freeze (calls DwellTracker::suppress_blink()).
+    t += 0.5;
+    inj.physical_moved = true;
+    let f_pm = make_frame(t, 0.0, 0.0, 1.0);
+    engine.tick(t, Some(&f_pm), &mut sw, &mut el, &sc, &mut inj);
+    assert_eq!(
+        engine.state().freeze_reason,
+        Some(FreezeReason::PhysicalMouseOverride)
+    );
+    inj.physical_moved = false;
+    assert!(engine.state().drag_active);
+
+    t += 2.2;
+    let f_blink = make_frame(t, 0.0, 0.0, 0.25);
+    engine.tick(t, Some(&f_blink), &mut sw, &mut el, &sc, &mut inj);
+    assert_eq!(engine.state().freeze_reason, Some(FreezeReason::Blink));
+    assert!(engine.state().drag_active);
+
+    // Advance past 30 s from drag start while moving gaze (avoiding drop-dwell completion) -> 30 s timeout MUST fire!
+    for step in 0..140 {
+        t += 0.25;
+        let gx = 400.0 + f64::from((step % 5) * 180);
+        let gy = 400.0 + f64::from(((step / 5) % 3) * 150);
+        engine.set_model(Box::new(FixedGazeModel {
+            x: gx,
+            y: gy,
+            conf: 0.95,
+        }));
+        let f_ok = make_frame(t, 0.0, 0.0, 1.0);
+        let out = engine.tick(t, Some(&f_ok), &mut sw, &mut el, &sc, &mut inj);
+        if out.alerts.iter().any(|a| a.code == "DWELL_DRAG_TIMEOUT") {
+            assert!(out.actions.contains(&Action::ReleaseAll));
+            assert!(!engine.state().drag_active);
+            return;
+        }
+    }
+    panic!("30 s dwell drag timeout failed to fire after blink / physical mouse override");
+}
+
+#[test]
+fn regression_mouse_current_up_releases_pressed_button_even_if_mode_changed() {
+    let mut cfg = Config::default();
+    cfg.safety.confirm_risky = false;
+    let mut engine = InteractionEngine::new(cfg);
+    engine.set_model(Box::new(FixedGazeModel {
+        x: 500.0,
+        y: 500.0,
+        conf: 0.95,
+    }));
+
+    let mut sw = FakeSwitchSource::new();
+    let mut el = FakeElementProvider::default();
+    let sc = FakeScreenInfo::default();
+    let mut inj = FakeInjector::new();
+
+    // Press Switch A in Left mode -> MouseDown(Left).
+    sw.queued.push(SwitchEvent {
+        t: 1.0,
+        id: SwitchId::A,
+        down: true,
+    });
+    let f1 = make_frame(1.0, 0.0, 0.0, 1.0);
+    let out1 = engine.tick(1.0, Some(&f1), &mut sw, &mut el, &sc, &mut inj);
+    assert!(out1.actions.contains(&Action::MouseDown {
+        button: MouseButton::Left
+    }));
+    assert_eq!(engine.state().held_buttons, vec![MouseButton::Left]);
+
+    // Switch mode to Right while A is still physically held.
+    engine.set_mode(InteractionMode::Right, false);
+
+    // Release Switch A -> MUST release Left (not get stuck looking for Right)!
+    sw.queued.push(SwitchEvent {
+        t: 1.2,
+        id: SwitchId::A,
+        down: false,
+    });
+    let f2 = make_frame(1.2, 0.0, 0.0, 1.0);
+    let out2 = engine.tick(1.2, Some(&f2), &mut sw, &mut el, &sc, &mut inj);
+    assert!(out2.actions.contains(&Action::MouseUp {
+        button: MouseButton::Left
+    }));
+    assert!(engine.state().held_buttons.is_empty());
+    assert!(!engine.state().drag_active);
+}
+
+#[test]
+fn regression_failed_calibration_serializes_finite_json_and_quick_correction_clears_drift() {
+    let mut cal_cfg = Config::default();
+    cal_cfg.calibration.points = 4;
+    cal_cfg.calibration.settle_ms = 50;
+    cal_cfg.calibration.display_latency_ms = 0;
+    cal_cfg.calibration.collect_ms = 100;
+    let mut engine = InteractionEngine::new(cal_cfg);
+
+    let mut sw = FakeSwitchSource::new();
+    let mut el = FakeElementProvider::default();
+    let sc = FakeScreenInfo::default();
+    let mut inj = FakeInjector::new();
+
+    // Seed an open-eye EAR baseline first so closed-eye frames fail collection.
+    engine.set_ear_baseline(Some([0.30, 0.30]));
+    assert_eq!(engine.ear_baseline(), Some([0.30, 0.30]));
+
+    let mon_rect = sc.primary_monitor().rect;
+    engine.start_calibration(mon_rect, 1.0);
+
+    let mut t = 1.0;
+    let mut failed_res = None;
+    for _ in 0..100 {
+        t += 0.05;
+        // All-blinks (ear_ratio = 0.2 -> eyes closed -> 0 valid frames collected).
+        let fr = make_frame(t, 0.0, 0.0, 0.2);
+        let out = engine.tick(t, Some(&fr), &mut sw, &mut el, &sc, &mut inj);
+        if let Some(res) = out.calibration_result {
+            failed_res = Some(res);
+            break;
+        }
+    }
+    let res = failed_res.expect("failed calibration must emit CalibrationResult");
+    assert!(!res.passed);
+    assert!(res.median_error_px.is_finite());
+    let json = serde_json::to_string(&res).expect("serialize CalibrationResult");
+    assert!(
+        !json.contains("\"medianErrorPx\":null"),
+        "failed calibration JSON must not contain null medianErrorPx: {json}"
+    );
+
+    // Quick correction resets drift_hint when completed.
+    let mut qc_cfg = engine.config().clone();
+    qc_cfg.calibration.collect_ms = 400;
+    engine.update_config(qc_cfg);
+    engine.start_quick_correction(mon_rect, t + 1.0);
+    let mut qt = t + 1.0;
+    let mut qc_passed = false;
+    for _ in 0..80 {
+        qt += 0.02;
+        let fr = make_frame(qt, 0.0, 0.0, 1.0);
+        let out = engine.tick(qt, Some(&fr), &mut sw, &mut el, &sc, &mut inj);
+        if let Some(qres) = out.calibration_result {
+            qc_passed = qres.passed;
+            break;
+        }
+    }
+    assert!(qc_passed);
+    assert!(!engine.state().drift_hint);
+
+    // MouseButtons preset triggers double-click freeze on repeated MouseDown within GetDoubleClickTime.
+    let mut mb_cfg = Config::default();
+    mb_cfg.switches.preset = SwitchPreset::MouseButtons;
+    mb_cfg.switches.bindings = bindings_for_preset(SwitchPreset::MouseButtons, true);
+    let mut rec = SwitchRecognizer::new();
+    rec.process_events(
+        10.0,
+        &[SwitchEvent {
+            t: 10.0,
+            id: SwitchId::A,
+            down: true,
+        }],
+        &mb_cfg.switches,
+        500,
+    );
+    rec.process_events(
+        10.08,
+        &[SwitchEvent {
+            t: 10.08,
+            id: SwitchId::A,
+            down: false,
+        }],
+        &mb_cfg.switches,
+        500,
+    );
+    rec.process_events(
+        10.20,
+        &[SwitchEvent {
+            t: 10.20,
+            id: SwitchId::A,
+            down: true,
+        }],
+        &mb_cfg.switches,
+        500,
+    );
+    assert!(rec.double_click_freeze_until() > 10.20);
 }
 
 #[derive(Debug, Clone)]

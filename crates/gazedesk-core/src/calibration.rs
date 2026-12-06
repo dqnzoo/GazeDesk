@@ -637,7 +637,7 @@ impl CalibrationManager {
                 progress: 1.0,
             }),
             completed: Some(CalibrationResult {
-                median_error_px: f64::INFINITY,
+                median_error_px: 9999.0,
                 rating: "poor".to_owned(),
                 model_kind: "none".to_owned(),
                 regions: Vec::new(),

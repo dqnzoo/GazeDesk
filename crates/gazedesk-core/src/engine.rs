@@ -9,7 +9,7 @@ use crate::features::{diagnose_quality, feature_vector_15, FeatureExtractor};
 use crate::filters::{DeadzoneFilter, OneEuro};
 use crate::fixation::{Fixation, FixationDetector};
 use crate::keyboard_predict::WordPredictor;
-use crate::model::{GazeModel, RidgeGazeModel};
+use crate::model::{GazeModel, ModelError, RidgeGazeModel};
 use crate::modes::ModeController;
 use crate::safety::{RiskyDecision, SafetyController};
 use crate::snap::SnapScorer;
@@ -93,6 +93,7 @@ pub struct InteractionEngine {
     pending_alerts: Vec<SystemAlert>,
     pending_risky_action: Option<(i32, i32, InteractionMode)>,
     dwell_modifier_active: bool,
+    active_switch_button: Option<MouseButton>,
 }
 
 impl InteractionEngine {
@@ -142,6 +143,7 @@ impl InteractionEngine {
             pending_alerts: Vec::new(),
             pending_risky_action: None,
             dwell_modifier_active: false,
+            active_switch_button: None,
         }
     }
 
@@ -197,6 +199,10 @@ impl InteractionEngine {
         self.model = model;
     }
 
+    pub fn export_model_json(&self) -> Result<String, ModelError> {
+        self.model.to_json()
+    }
+
     pub fn pause(&mut self) -> Vec<Action> {
         self.state.paused = true;
         self.state.cursor_mode = CursorMode::Frozen;
@@ -214,12 +220,13 @@ impl InteractionEngine {
         self.safety.clear_risky();
         self.pending_risky_action = None;
         self.switches.release_all();
-        self.dwell.reset();
+        self.dwell.reset_all();
         self.snap.clear();
         self.last_snap_target = None;
         self.magnifier_dwell_start = None;
         self.magnifier_look_away_start = None;
         self.dwell_modifier_active = false;
+        self.active_switch_button = None;
 
         let actions = self
             .safety
@@ -438,12 +445,13 @@ impl InteractionEngine {
             }
             Vec::new()
         } else {
-            self.dwell.reset();
+            self.dwell.reset_all();
             let out = self
                 .safety
                 .sanitize_actions(vec![SafetyController::release_all_action()]);
             self.state.held_buttons = self.safety.held_buttons().to_vec();
             self.state.drag_active = false;
+            self.active_switch_button = None;
             out
         }
     }
@@ -485,9 +493,10 @@ impl InteractionEngine {
 
     pub fn undo_last(&mut self) -> Vec<Action> {
         if self.state.drag_active || self.safety.has_held_buttons() || self.dwell.is_drag_active() {
-            self.dwell.end_drag();
+            self.dwell.reset_all();
             self.switches.release_all();
             self.state.drag_active = false;
+            self.active_switch_button = None;
             let sanitized = self
                 .safety
                 .sanitize_actions(vec![SafetyController::release_all_action()]);
@@ -603,8 +612,9 @@ impl InteractionEngine {
             (!a_conn || !b_conn) && (self.safety.has_held_buttons() || self.switches.is_any_held());
         if disconnected_while_active || disconnected_while_held {
             self.switches.release_all();
-            self.dwell.end_drag();
+            self.dwell.reset_all();
             self.state.drag_active = false;
+            self.active_switch_button = None;
             raw_actions.push(SafetyController::release_all_action());
             out.alerts.push(SystemAlert {
                 level: "error".to_owned(),
@@ -652,7 +662,7 @@ impl InteractionEngine {
             }
 
             if let Some(vec15) = feature_vector_15(&obs) {
-                let (raw_x, raw_y, conf) = self.model.predict(&vec15, bounds);
+                let (raw_x, raw_y, conf) = self.model.predict_unclamped(&vec15);
                 let eff_conf = if obs.face_found { conf } else { 0.0 };
 
                 let far_offscreen = obs.face_found
@@ -811,6 +821,16 @@ impl InteractionEngine {
                 let cal_samples = self.calibration.calibration_samples().to_vec();
                 if !cal_samples.is_empty() {
                     self.adaptation.set_calibration_samples(cal_samples, now);
+                    self.state.drift_hint = false;
+                } else if res.passed {
+                    if let Some(qf) = self.calibration.quick_median_features() {
+                        self.adaptation.set_baseline_envelope(
+                            [qf[9] as f32, qf[10] as f32],
+                            qf[11] as f32,
+                            [qf[6] as f32, qf[7] as f32, qf[8] as f32],
+                        );
+                        self.state.drift_hint = false;
+                    }
                 }
                 out.calibration_result = Some(res);
             }
@@ -1132,7 +1152,7 @@ impl InteractionEngine {
                             InteractionMode::Middle => MouseButton::Middle,
                             _ => MouseButton::Left,
                         };
-                        self.trigger_mouse_down_at(
+                        if self.trigger_mouse_down_at(
                             now,
                             gx,
                             gy,
@@ -1142,7 +1162,9 @@ impl InteractionEngine {
                             elements,
                             &mut raw_actions,
                             &mut out.alerts,
-                        );
+                        ) {
+                            self.active_switch_button = Some(btn);
+                        }
                     } else {
                         self.trigger_click_at(
                             now,
@@ -1158,18 +1180,21 @@ impl InteractionEngine {
                     }
                 }
                 SwitchCommand::MouseCurrentUp => {
-                    let mode = self.modes.mode();
-                    if matches!(
-                        mode,
-                        InteractionMode::Left | InteractionMode::Right | InteractionMode::Middle
-                    ) {
-                        let btn = match mode {
+                    let btn = self.active_switch_button.take().or_else(|| {
+                        let mode_btn = match self.modes.mode() {
                             InteractionMode::Right => MouseButton::Right,
                             InteractionMode::Middle => MouseButton::Middle,
                             _ => MouseButton::Left,
                         };
-                        if self.safety.is_button_held(btn) {
-                            raw_actions.push(Action::MouseUp { button: btn });
+                        if self.safety.is_button_held(mode_btn) {
+                            Some(mode_btn)
+                        } else {
+                            self.safety.held_buttons().first().copied()
+                        }
+                    });
+                    if let Some(button) = btn {
+                        if self.safety.is_button_held(button) {
+                            raw_actions.push(Action::MouseUp { button });
                             self.modes.consume_one_shot();
                             self.state.mode = self.modes.mode();
                         }
@@ -1177,7 +1202,8 @@ impl InteractionEngine {
                 }
                 SwitchCommand::Action(act) => match act {
                     Action::ReleaseAll => {
-                        self.dwell.end_drag();
+                        self.dwell.reset_all();
+                        self.active_switch_button = None;
                         raw_actions.push(Action::ReleaseAll);
                     }
                     Action::MouseUp { button } => {
@@ -1479,7 +1505,7 @@ impl InteractionEngine {
         elements: &mut dyn ElementProvider,
         raw_actions: &mut Vec<Action>,
         alerts: &mut Vec<SystemAlert>,
-    ) {
+    ) -> bool {
         let (tx, ty, target) = self.resolve_target_at(gx, gy, allow_snap, elements);
 
         let mode_for_btn = match button {
@@ -1499,7 +1525,7 @@ impl InteractionEngine {
                 code: "RISKY_CONFIRM_REQUIRED".to_owned(),
                 message: format!("Confirm risky target '{label}' with a second activation."),
             });
-            return;
+            return false;
         }
         self.state.risky_pending = None;
         self.pending_risky_action = None;
@@ -1510,7 +1536,7 @@ impl InteractionEngine {
                 code: "RATE_LIMITED".to_owned(),
                 message: "Click rate limit (3/s) reached.".to_owned(),
             });
-            return;
+            return false;
         }
 
         self.safety.record_click(now);
@@ -1521,6 +1547,7 @@ impl InteractionEngine {
         if let Some(ref tgt) = target {
             self.record_adaptation_for_target(now, tgt, bounds);
         }
+        true
     }
 
     fn record_adaptation_for_target(&mut self, now: f64, tgt: &ClickTarget, bounds: RectI32) {

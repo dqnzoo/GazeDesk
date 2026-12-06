@@ -340,22 +340,7 @@ impl SwitchRecognizer {
                             self.double_click_freeze_until =
                                 self.double_click_freeze_until.max(ev.t + dbl_click_s);
                         }
-                        if matches!(
-                            cmd,
-                            SwitchCommand::MouseCurrentDown | SwitchCommand::MouseCurrentClick
-                        ) {
-                            let st = match ev.id {
-                                SwitchId::A => &mut self.a,
-                                SwitchId::B => &mut self.b,
-                            };
-                            if let Some(prev_click) = st.last_click_t {
-                                if ev.t - prev_click <= dbl_click_s {
-                                    self.double_click_freeze_until =
-                                        self.double_click_freeze_until.max(ev.t + dbl_click_s);
-                                }
-                            }
-                            st.last_click_t = Some(ev.t);
-                        }
+                        self.record_double_click_freeze(ev.id, ev.t, dbl_click_s, &cmd);
                         cmds.push(cmd);
                     } else if find_binding(cfg, target, SwitchGesture::Hold).is_some()
                         && find_binding(cfg, target, SwitchGesture::Tap).is_none()
@@ -467,18 +452,8 @@ impl SwitchRecognizer {
                         st.pending_tap_release_t = Some(ev.t);
                     } else if has_tap {
                         if let Some(b) = find_binding(cfg, target, SwitchGesture::Tap) {
-                            let st = match ev.id {
-                                SwitchId::A => &mut self.a,
-                                SwitchId::B => &mut self.b,
-                            };
-                            if let Some(prev_click) = st.last_click_t {
-                                if ev.t - prev_click <= dbl_click_s {
-                                    self.double_click_freeze_until =
-                                        self.double_click_freeze_until.max(ev.t + dbl_click_s);
-                                }
-                            }
-                            st.last_click_t = Some(ev.t);
                             let cmd = map_action(&b.action, Phase::Discrete);
+                            self.record_double_click_freeze(ev.id, ev.t, dbl_click_s, &cmd);
                             if matches!(cmd, SwitchCommand::Action(Action::DoubleClick)) {
                                 self.double_click_freeze_until =
                                     self.double_click_freeze_until.max(ev.t + dbl_click_s);
@@ -529,6 +504,7 @@ impl SwitchRecognizer {
                     ) {
                         self.any_held = true;
                     }
+                    self.record_double_click_freeze(id, now, dbl_click_s, &cmd);
                     cmds.push(cmd);
                     continue;
                 }
@@ -613,7 +589,9 @@ impl SwitchRecognizer {
                     if now - rel_t >= double_tap_s {
                         st.pending_tap_release_t = None;
                         if let Some(b) = find_binding(cfg, target, SwitchGesture::Tap) {
-                            cmds.push(map_action(&b.action, Phase::Discrete));
+                            let cmd = map_action(&b.action, Phase::Discrete);
+                            self.record_double_click_freeze(id, now, dbl_click_s, &cmd);
+                            cmds.push(cmd);
                         }
                     }
                 }
@@ -622,6 +600,33 @@ impl SwitchRecognizer {
 
         self.recompute_any_held();
         cmds
+    }
+
+    fn record_double_click_freeze(
+        &mut self,
+        id: SwitchId,
+        t: f64,
+        dbl_click_s: f64,
+        cmd: &SwitchCommand,
+    ) {
+        if matches!(
+            cmd,
+            SwitchCommand::MouseCurrentDown
+                | SwitchCommand::MouseCurrentClick
+                | SwitchCommand::Action(Action::MouseDown { .. } | Action::Click { .. })
+        ) {
+            let st = match id {
+                SwitchId::A => &mut self.a,
+                SwitchId::B => &mut self.b,
+            };
+            if let Some(prev_click) = st.last_click_t {
+                if t - prev_click <= dbl_click_s {
+                    self.double_click_freeze_until =
+                        self.double_click_freeze_until.max(t + dbl_click_s);
+                }
+            }
+            st.last_click_t = Some(t);
+        }
     }
 
     fn recompute_any_held(&mut self) {

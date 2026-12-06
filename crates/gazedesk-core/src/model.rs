@@ -37,6 +37,17 @@ impl CalibrationSample {
 pub trait GazeModel: Send + Sync {
     fn kind_name(&self) -> &'static str;
     fn predict(&self, features: &[f64; 15], bounds: RectI32) -> (f64, f64, f32);
+    fn predict_unclamped(&self, features: &[f64; 15]) -> (f64, f64, f32) {
+        self.predict(
+            features,
+            RectI32 {
+                x: -1_000_000,
+                y: -1_000_000,
+                width: 2_000_000,
+                height: 2_000_000,
+            },
+        )
+    }
     fn to_json(&self) -> Result<String, ModelError>;
     fn apply_bias_offset(&mut self, dx: f64, dy: f64);
     fn clone_box(&self) -> Box<dyn GazeModel>;
@@ -357,20 +368,18 @@ fn clamp_to_bounds(x: f64, y: f64, bounds: RectI32) -> (f64, f64) {
     (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
 }
 
-fn predict_linear<F>(
+fn predict_linear_unclamped<F>(
     params: &LinearRidgeParams,
     bias_x: f64,
     bias_y: f64,
     features: &[f64; 15],
-    bounds: RectI32,
     expand: F,
 ) -> (f64, f64, f32)
 where
     F: Fn(&[f64; 14]) -> Vec<f64>,
 {
     if !features[0..14].iter().all(|v| v.is_finite()) {
-        let (cx, cy) = clamp_to_bounds(bias_x, bias_y, bounds);
-        return (cx, cy, 0.0);
+        return (bias_x, bias_y, 0.0);
     }
     let z = params.scaler.transform(features);
     let phi = expand(&z);
@@ -387,8 +396,7 @@ where
         .sum::<f64>()
         + bias_y;
     let conf = params.envelope.confidence(&z, features[14]);
-    let (cx, cy) = clamp_to_bounds(raw_x, raw_y, bounds);
-    (cx, cy, conf)
+    (raw_x, raw_y, conf)
 }
 
 impl RidgeGazeModel {
@@ -413,10 +421,25 @@ impl RidgeGazeModel {
     }
 
     pub fn from_json(json: &str) -> Result<Self, ModelError> {
-        if let Ok(SerializedGazeModel::RidgePoly2(m)) = serde_json::from_str(json) {
-            return Ok(m);
+        let value: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| ModelError::Serialization(e.to_string()))?;
+        if let Some(kind) = value.get("kind").and_then(|k| k.as_str()) {
+            if kind != "ridge_poly2" {
+                return Err(ModelError::Serialization(format!(
+                    "expected ridge_poly2 model kind, got '{kind}'"
+                )));
+            }
+            let tagged: SerializedGazeModel = serde_json::from_value(value)
+                .map_err(|e| ModelError::Serialization(e.to_string()))?;
+            match tagged {
+                SerializedGazeModel::RidgePoly2(m) => Ok(m),
+                _ => Err(ModelError::Serialization(
+                    "expected ridge_poly2 model variant".to_owned(),
+                )),
+            }
+        } else {
+            serde_json::from_value(value).map_err(|e| ModelError::Serialization(e.to_string()))
         }
-        serde_json::from_str(json).map_err(|e| ModelError::Serialization(e.to_string()))
     }
 }
 
@@ -426,18 +449,16 @@ impl GazeModel for RidgeGazeModel {
     }
 
     fn predict(&self, features: &[f64; 15], bounds: RectI32) -> (f64, f64, f32) {
+        let (rx, ry, conf) = self.predict_unclamped(features);
+        let (cx, cy) = clamp_to_bounds(rx, ry, bounds);
+        (cx, cy, conf)
+    }
+
+    fn predict_unclamped(&self, features: &[f64; 15]) -> (f64, f64, f32) {
         if let Some(ref params) = self.params {
-            predict_linear(
-                params,
-                self.bias_x,
-                self.bias_y,
-                features,
-                bounds,
-                poly2_expand,
-            )
+            predict_linear_unclamped(params, self.bias_x, self.bias_y, features, poly2_expand)
         } else {
-            let (cx, cy) = clamp_to_bounds(self.bias_x, self.bias_y, bounds);
-            (cx, cy, 1.0)
+            (self.bias_x, self.bias_y, 1.0)
         }
     }
 
@@ -493,12 +514,17 @@ impl GazeModel for InteractionRidgeModel {
     }
 
     fn predict(&self, features: &[f64; 15], bounds: RectI32) -> (f64, f64, f32) {
-        predict_linear(
+        let (rx, ry, conf) = self.predict_unclamped(features);
+        let (cx, cy) = clamp_to_bounds(rx, ry, bounds);
+        (cx, cy, conf)
+    }
+
+    fn predict_unclamped(&self, features: &[f64; 15]) -> (f64, f64, f32) {
+        predict_linear_unclamped(
             &self.params,
             self.bias_x,
             self.bias_y,
             features,
-            bounds,
             interaction_expand,
         )
     }
@@ -643,10 +669,14 @@ impl GazeModel for KernelRidgeModel {
     }
 
     fn predict(&self, features: &[f64; 15], bounds: RectI32) -> (f64, f64, f32) {
+        let (rx, ry, conf) = self.predict_unclamped(features);
+        let (cx, cy) = clamp_to_bounds(rx, ry, bounds);
+        (cx, cy, conf)
+    }
+
+    fn predict_unclamped(&self, features: &[f64; 15]) -> (f64, f64, f32) {
         if !features[0..14].iter().all(|v| v.is_finite()) {
-            let (cx, cy) =
-                clamp_to_bounds(self.mean_x + self.bias_x, self.mean_y + self.bias_y, bounds);
-            return (cx, cy, 0.0);
+            return (self.mean_x + self.bias_x, self.mean_y + self.bias_y, 0.0);
         }
         let z = self.scaler.transform(features);
         let mut sx = self.mean_x + self.bias_x;
@@ -657,8 +687,7 @@ impl GazeModel for KernelRidgeModel {
             sy += k * self.alpha_y[i];
         }
         let conf = self.envelope.confidence(&z, features[14]);
-        let (cx, cy) = clamp_to_bounds(sx, sy, bounds);
-        (cx, cy, conf)
+        (sx, sy, conf)
     }
 
     fn to_json(&self) -> Result<String, ModelError> {

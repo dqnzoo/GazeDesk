@@ -257,7 +257,10 @@ impl DwellTracker {
         self.cooldown_until = 0.0;
         self.last_anchor = None;
         self.last_scroll_t = None;
-        self.drag_active = false;
-        self.drag_start_t = None;
+    }
+
+    pub fn reset_all(&mut self) {
+        self.reset();
+        self.end_drag();
     }
 }
