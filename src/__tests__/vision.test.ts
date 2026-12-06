@@ -116,11 +116,25 @@ describe('Vision loop, watchdog & offline model fallback', () => {
     expect(wd.isStalled(900, 500)).toBe(true);
   });
 
-  it('emits CameraEvent modelMissing when face_landmarker.task is absent', async () => {
+  it('emits CameraEvent modelMissing when face_landmarker.task is absent or returns HTML fallback', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
 
     const result = await createLocalFaceLandmarker();
     expect(result).toBeNull();
+    expect(invoke).toHaveBeenCalledWith('report_camera_event', {
+      event: expect.objectContaining({ kind: 'modelMissing' }),
+    });
+
+    vi.clearAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><html><body>SPA</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+
+    const htmlResult = await createLocalFaceLandmarker();
+    expect(htmlResult).toBeNull();
     expect(invoke).toHaveBeenCalledWith('report_camera_event', {
       event: expect.objectContaining({ kind: 'modelMissing' }),
     });

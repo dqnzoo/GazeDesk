@@ -23,22 +23,40 @@ export interface LocalLandmarker {
   close(): void;
 }
 
+function looksLikeHtmlDocument(bytes: Uint8Array): boolean {
+  const sampleLen = Math.min(bytes.byteLength, 128);
+  let text = '';
+  for (let i = 0; i < sampleLen; i++) {
+    text += String.fromCharCode(bytes[i]!);
+  }
+  const trimmed = text.trimStart().toLowerCase();
+  return trimmed.startsWith('<!doctype') || trimmed.startsWith('<html');
+}
+
 export async function createLocalFaceLandmarker(): Promise<LocalLandmarker | null> {
   const modelUrl = '/models/face_landmarker.task';
+  let modelBytes: Uint8Array;
   try {
-    const probe = await fetch(modelUrl, { method: 'HEAD' });
-    const contentType = probe.headers?.get('content-type') ?? '';
-    if (!probe.ok || contentType.includes('text/html')) {
+    const resp = await fetch(modelUrl);
+    if (!resp.ok) {
       await reportCameraEvent({
         kind: 'modelMissing',
-        detail: `Offline model not found at ${modelUrl} (status ${probe.status})`,
+        detail: `Offline model not found at ${modelUrl} (status ${resp.status})`,
+      });
+      return null;
+    }
+    modelBytes = new Uint8Array(await resp.arrayBuffer());
+    if (modelBytes.byteLength < 1024 || looksLikeHtmlDocument(modelBytes)) {
+      await reportCameraEvent({
+        kind: 'modelMissing',
+        detail: `Offline model at ${modelUrl} returned HTML or empty payload (${modelBytes.byteLength} bytes)`,
       });
       return null;
     }
   } catch {
     await reportCameraEvent({
       kind: 'modelMissing',
-      detail: `Failed to check offline model at ${modelUrl}`,
+      detail: `Failed to load offline model at ${modelUrl}`,
     });
     return null;
   }
@@ -59,7 +77,7 @@ export async function createLocalFaceLandmarker(): Promise<LocalLandmarker | nul
   try {
     return await FaceLandmarker.createFromOptions(vision, {
       baseOptions: {
-        modelAssetPath: modelUrl,
+        modelAssetBuffer: modelBytes.slice(),
         delegate: 'GPU',
       },
       runningMode: 'VIDEO',
@@ -77,7 +95,7 @@ export async function createLocalFaceLandmarker(): Promise<LocalLandmarker | nul
     try {
       return await FaceLandmarker.createFromOptions(vision, {
         baseOptions: {
-          modelAssetPath: modelUrl,
+          modelAssetBuffer: modelBytes.slice(),
           delegate: 'CPU',
         },
         runningMode: 'VIDEO',
