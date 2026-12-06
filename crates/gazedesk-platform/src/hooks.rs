@@ -30,6 +30,7 @@ pub enum HookMouseButton {
 #[derive(Debug, Default)]
 pub struct SwallowRules {
     pub enabled: AtomicBool,
+    pub paused: AtomicBool,
     pub capture_mode: AtomicBool,
     pub vk_a: AtomicU32,
     pub vk_b: AtomicU32,
@@ -71,7 +72,17 @@ impl SwallowRules {
 
     #[must_use]
     pub fn should_swallow_vk(&self, vk: u32) -> bool {
-        if !self.enabled.load(Ordering::Relaxed) || self.capture_mode.load(Ordering::Relaxed) {
+        if !self.enabled.load(Ordering::Relaxed)
+            || self.paused.load(Ordering::Relaxed)
+            || self.capture_mode.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        // Never swallow OS control/navigation/modifier keys (`Win`, `Alt`, `Ctrl`, `Shift`, `Tab`, `Esc`, `F4`, `Del`).
+        if matches!(
+            vk,
+            0x09 | 0x10 | 0x11 | 0x12 | 0x1B | 0x2E | 0x5B | 0x5C | 0x73 | 0xA0..=0xA5
+        ) {
             return false;
         }
         vk != 0
@@ -80,7 +91,10 @@ impl SwallowRules {
 
     #[must_use]
     pub fn should_swallow_mouse(&self, button: HookMouseButton) -> bool {
-        if !self.enabled.load(Ordering::Relaxed) || self.capture_mode.load(Ordering::Relaxed) {
+        if !self.enabled.load(Ordering::Relaxed)
+            || self.paused.load(Ordering::Relaxed)
+            || self.capture_mode.load(Ordering::Relaxed)
+        {
             return false;
         }
         let bit = mouse_bit(button);
@@ -150,6 +164,10 @@ impl LowLevelHooksGuard {
 
     pub fn set_capture_mode(&self, active: bool) {
         self.rules.capture_mode.store(active, Ordering::Relaxed);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.rules.paused.store(paused, Ordering::Relaxed);
     }
 
     pub fn poll_events(&self) -> Vec<HookEvent> {
@@ -422,5 +440,11 @@ mod tests {
 
         rules.capture_mode.store(true, Ordering::Relaxed);
         assert!(!rules.should_swallow_mouse(HookMouseButton::X1));
+
+        rules.capture_mode.store(false, Ordering::Relaxed);
+        rules.paused.store(true, Ordering::Relaxed);
+        assert!(!rules.should_swallow_mouse(HookMouseButton::X1));
+        assert!(!rules.should_swallow_vk(0x5B)); // VK_LWIN never swallowed
+        assert!(!rules.should_swallow_vk(0x73)); // VK_F4 never swallowed
     }
 }
