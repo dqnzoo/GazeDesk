@@ -14,6 +14,30 @@ import { SelectorApp } from '../windows/selector/App';
 type ListenHandler = (event: { payload: unknown }) => void;
 const listeners = new Map<string, ListenHandler>();
 
+let mockWindowPos = { x: 0, y: 0 };
+let mockScaleFactor = 1;
+let onMovedHandler: ((event: { payload: { x: number; y: number } }) => void) | null = null;
+let onScaleChangedHandler: ((event: { payload: { scaleFactor: number } }) => void) | null = null;
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: vi.fn(() => ({
+    innerPosition: vi.fn(() => Promise.resolve(mockWindowPos)),
+    scaleFactor: vi.fn(() => Promise.resolve(mockScaleFactor)),
+    onMoved: vi.fn((cb: (event: { payload: { x: number; y: number } }) => void) => {
+      onMovedHandler = cb;
+      return Promise.resolve(() => {
+        onMovedHandler = null;
+      });
+    }),
+    onScaleChanged: vi.fn((cb: (event: { payload: { scaleFactor: number } }) => void) => {
+      onScaleChangedHandler = cb;
+      return Promise.resolve(() => {
+        onScaleChangedHandler = null;
+      });
+    }),
+  })),
+}));
+
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn((cmd: string) => {
     if (cmd === 'get_config') return Promise.resolve(DEFAULT_CONFIG);
@@ -59,6 +83,10 @@ function resetStore(overrides: Partial<EngineState> = {}) {
 
 beforeEach(() => {
   listeners.clear();
+  mockWindowPos = { x: 0, y: 0 };
+  mockScaleFactor = 1;
+  onMovedHandler = null;
+  onScaleChangedHandler = null;
   vi.clearAllMocks();
   resetStore();
 });
@@ -219,5 +247,98 @@ describe('Window UI components from mocked EngineState / IPC', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(invoke).toHaveBeenCalledWith('magnifier_dismiss');
+  });
+
+  it('OverlayApp converts negative/offset secondary-monitor physical coordinates and HiDPI scaleFactor=1.5 into CSS pixels', async () => {
+    mockWindowPos = { x: -1920, y: 120 };
+    mockScaleFactor = 1.5;
+
+    resetStore({
+      gazeValid: true,
+      gazeX: -1320,
+      gazeY: 420,
+      snapRect: { x: -1470, y: 270, width: 150, height: 60 },
+      snapLabel: 'Secondary Button',
+    });
+
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      const cursor = screen.getByTestId('gaze-cursor');
+      expect(cursor.style.left).toBe('400px');
+      expect(cursor.style.top).toBe('200px');
+    });
+
+    const snap = screen.getByTestId('snap-highlight');
+    expect(snap.style.left).toBe('300px');
+    expect(snap.style.top).toBe('100px');
+    expect(snap.style.width).toBe('100px');
+    expect(snap.style.height).toBe('40px');
+
+    // Verify dynamic window move and scale change updates
+    onMovedHandler?.({ payload: { x: -1620, y: 120 } });
+    onScaleChangedHandler?.({ payload: { scaleFactor: 2 } });
+
+    await waitFor(() => {
+      const cursor = screen.getByTestId('gaze-cursor');
+      expect(cursor.style.left).toBe('150px');
+      expect(cursor.style.top).toBe('150px');
+    });
+  });
+
+  it('CalibrationApp maps secondary-monitor physical point with scaleFactor=1.5 and handles non-finite medianErrorPx safely', async () => {
+    mockWindowPos = { x: -1920, y: 0 };
+    mockScaleFactor = 1.5;
+
+    render(<CalibrationApp />);
+
+    listeners.get('calibration_point')?.({
+      payload: {
+        index: 0,
+        total: 9,
+        x: -960,
+        y: 540,
+        phase: 'collect',
+        progress: 0.5,
+      },
+    });
+
+    await waitFor(() => {
+      const target = screen.getByTestId('calibration-target');
+      expect(target.style.left).toBe('640px');
+      expect(target.style.top).toBe('360px');
+    });
+
+    listeners.get('calibration_result')?.({
+      payload: {
+        medianErrorPx: Number.NaN,
+        rating: 'poor',
+        modelKind: 'None',
+        regions: [{ region: 'center', medianErrorPx: Number.POSITIVE_INFINITY, rating: 'poor' }],
+        passed: false,
+        message: 'Calibration failed: insufficient valid points.',
+      },
+    });
+
+    const summary = await screen.findByTestId('calibration-summary');
+    expect(summary.textContent).toContain('Median Error: N/A');
+    expect(summary.textContent).toContain('N/A');
+  });
+
+  it('MainApp CalibrationPanel renders N/A safely when calibrationResult has non-finite medianErrorPx', async () => {
+    useGazeDeskStore.getState().setCalibrationResult({
+      medianErrorPx: Number.NaN,
+      rating: 'poor',
+      modelKind: 'None',
+      regions: [{ region: 'top-left', medianErrorPx: Number.NaN, rating: 'poor' }],
+      passed: false,
+      message: 'Validation failed.',
+    });
+
+    render(<MainApp />);
+    fireEvent.click(screen.getByTestId('tab-calibration'));
+
+    const heatmap = await screen.findByTestId('calibration-heatmap');
+    expect(heatmap.textContent).toContain('Overall Median Error: N/A');
   });
 });

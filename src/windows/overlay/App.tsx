@@ -1,7 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { onEngineState, onSystemAlert } from '../../lib/ipc';
 import type { FreezeReason, InteractionMode } from '../../lib/schemas';
 import { useGazeDeskStore } from '../../lib/stores';
+
+interface WindowMetrics {
+  originX: number;
+  originY: number;
+  scaleFactor: number;
+}
 
 const MODE_BADGE: Record<InteractionMode, string> = {
   left: 'L',
@@ -28,15 +35,81 @@ export function OverlayApp() {
   const lastAlert = useGazeDeskStore((s) => s.lastAlert);
   const setEngineState = useGazeDeskStore((s) => s.setEngineState);
   const setLastAlert = useGazeDeskStore((s) => s.setLastAlert);
+  const [metrics, setMetrics] = useState<WindowMetrics>(() => ({
+    originX: 0,
+    originY: 0,
+    scaleFactor: typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
+  }));
 
   useEffect(() => {
     const unState = onEngineState(setEngineState);
     const unAlert = onSystemAlert(setLastAlert);
+
+    let active = true;
+    let unMoved: (() => void) | undefined;
+    let unScale: (() => void) | undefined;
+
+    try {
+      const win = getCurrentWindow();
+      void Promise.all([win.innerPosition(), win.scaleFactor()])
+        .then(([pos, scale]) => {
+          if (!active) return;
+          setMetrics({
+            originX: pos.x,
+            originY: pos.y,
+            scaleFactor: scale > 0 ? scale : 1,
+          });
+        })
+        .catch(() => undefined);
+
+      void win
+        .onMoved(({ payload }) => {
+          if (!active) return;
+          setMetrics((prev) => ({ ...prev, originX: payload.x, originY: payload.y }));
+        })
+        .then((fn) => {
+          if (active) unMoved = fn;
+          else fn();
+        })
+        .catch(() => undefined);
+
+      void win
+        .onScaleChanged(({ payload }) => {
+          if (!active) return;
+          setMetrics((prev) => ({
+            ...prev,
+            scaleFactor: payload.scaleFactor > 0 ? payload.scaleFactor : 1,
+          }));
+        })
+        .then((fn) => {
+          if (active) unScale = fn;
+          else fn();
+        })
+        .catch(() => undefined);
+    } catch {
+      // Safe fallback in non-Tauri browser/Vitest environments
+    }
+
     return () => {
+      active = false;
+      unMoved?.();
+      unScale?.();
       void unState.then((f) => f());
       void unAlert.then((f) => f());
     };
   }, [setEngineState, setLastAlert]);
+
+  const scale = metrics.scaleFactor > 0 ? metrics.scaleFactor : 1;
+  const snapCss = engineState.snapRect
+    ? {
+        left: (engineState.snapRect.x - metrics.originX) / scale,
+        top: (engineState.snapRect.y - metrics.originY) / scale,
+        width: engineState.snapRect.width / scale,
+        height: engineState.snapRect.height / scale,
+      }
+    : null;
+  const gazeCssX = (engineState.gazeX - metrics.originX) / scale;
+  const gazeCssY = (engineState.gazeY - metrics.originY) / scale;
 
   const progress = Math.max(0, Math.min(1, engineState.dwellProgress));
   const ringRadius = 22;
@@ -54,7 +127,7 @@ export function OverlayApp() {
       className="pointer-events-none fixed inset-0 overflow-hidden select-none"
     >
       {/* Snap target highlight box + label */}
-      {engineState.snapRect && (
+      {snapCss && (
         <div
           data-testid="snap-highlight"
           className={`absolute rounded-lg border-4 transition-all duration-75 ${
@@ -63,10 +136,10 @@ export function OverlayApp() {
               : 'border-sky-400 bg-sky-400/10 shadow-[0_0_16px_rgba(56,189,248,0.35)]'
           }`}
           style={{
-            left: engineState.snapRect.x,
-            top: engineState.snapRect.y,
-            width: engineState.snapRect.width,
-            height: engineState.snapRect.height,
+            left: snapCss.left,
+            top: snapCss.top,
+            width: snapCss.width,
+            height: snapCss.height,
           }}
         >
           {engineState.snapLabel && (
@@ -83,8 +156,8 @@ export function OverlayApp() {
           data-testid="gaze-cursor"
           className="absolute -translate-x-1/2 -translate-y-1/2 transition-transform duration-75"
           style={{
-            left: engineState.gazeX,
-            top: engineState.gazeY,
+            left: gazeCssX,
+            top: gazeCssY,
           }}
         >
           <svg width="56" height="56" viewBox="0 0 56 56" className="overflow-visible">

@@ -10,6 +10,10 @@ interface CalibrationPanelProps {
   calibrationResult: CalibrationResult | null;
 }
 
+function formatErrorPx(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} px` : 'N/A';
+}
+
 export function CalibrationPanel({
   tokens,
   points,
@@ -127,7 +131,7 @@ export function CalibrationPanel({
           >
             <div>
               <div className="font-bold">
-                Overall Median Error: {calibrationResult.medianErrorPx.toFixed(1)} px (
+                Overall Median Error: {formatErrorPx(calibrationResult.medianErrorPx)} (
                 {calibrationResult.rating.toUpperCase()})
               </div>
               <div className="text-xs" style={{ color: tokens.palette.muted }}>
@@ -168,7 +172,7 @@ export function CalibrationPanel({
                     {region.region}
                   </div>
                   <div className="mt-1 text-lg font-bold">
-                    {region.medianErrorPx.toFixed(1)} px
+                    {formatErrorPx(region.medianErrorPx)}
                   </div>
                   <div className="text-xs font-bold uppercase" style={{ color }}>
                     {region.rating}

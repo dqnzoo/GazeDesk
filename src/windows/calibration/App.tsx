@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   cancelCalibration,
   onCalibrationPoint,
@@ -6,6 +7,16 @@ import {
 } from '../../lib/ipc';
 import type { CalibrationPhase, CalibrationPointEvent, CalibrationResult } from '../../lib/schemas';
 import { getAccessibilityTokens, playChime } from '../../lib/theme';
+
+interface WindowMetrics {
+  originX: number;
+  originY: number;
+  scaleFactor: number;
+}
+
+function formatErrorPx(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} px` : 'N/A';
+}
 
 const PHASE_LABELS: Record<CalibrationPhase, string> = {
   reminder: 'Look at the target dot',
@@ -19,6 +30,11 @@ const PHASE_LABELS: Record<CalibrationPhase, string> = {
 export function CalibrationApp() {
   const [point, setPoint] = useState<CalibrationPointEvent | null>(null);
   const [result, setResult] = useState<CalibrationResult | null>(null);
+  const [metrics, setMetrics] = useState<WindowMetrics>(() => ({
+    originX: 0,
+    originY: 0,
+    scaleFactor: typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
+  }));
   const tokens = getAccessibilityTokens(false);
 
   useEffect(() => {
@@ -38,12 +54,65 @@ export function CalibrationApp() {
       }
     };
     window.addEventListener('keydown', onKey);
+
+    let active = true;
+    let unMoved: (() => void) | undefined;
+    let unScale: (() => void) | undefined;
+
+    try {
+      const win = getCurrentWindow();
+      void Promise.all([win.innerPosition(), win.scaleFactor()])
+        .then(([pos, scale]) => {
+          if (!active) return;
+          setMetrics({
+            originX: pos.x,
+            originY: pos.y,
+            scaleFactor: scale > 0 ? scale : 1,
+          });
+        })
+        .catch(() => undefined);
+
+      void win
+        .onMoved(({ payload }) => {
+          if (!active) return;
+          setMetrics((prev) => ({ ...prev, originX: payload.x, originY: payload.y }));
+        })
+        .then((fn) => {
+          if (active) unMoved = fn;
+          else fn();
+        })
+        .catch(() => undefined);
+
+      void win
+        .onScaleChanged(({ payload }) => {
+          if (!active) return;
+          setMetrics((prev) => ({
+            ...prev,
+            scaleFactor: payload.scaleFactor > 0 ? payload.scaleFactor : 1,
+          }));
+        })
+        .then((fn) => {
+          if (active) unScale = fn;
+          else fn();
+        })
+        .catch(() => undefined);
+    } catch {
+      // Safe fallback in non-Tauri browser/Vitest environments
+    }
+
     return () => {
+      active = false;
+      unMoved?.();
+      unScale?.();
       window.removeEventListener('keydown', onKey);
       void unPoint.then((f) => f());
       void unResult.then((f) => f());
     };
   }, []);
+
+  const scale = metrics.scaleFactor > 0 ? metrics.scaleFactor : 1;
+  const targetCssX = point ? (point.x - metrics.originX) / scale : 0;
+  const targetCssY = point ? (point.y - metrics.originY) / scale : 0;
 
   const ringProgress = point ? Math.max(0, Math.min(1, point.progress)) : 0;
   const ringRadius = 26;
@@ -102,7 +171,7 @@ export function CalibrationApp() {
               ? 'calib-shrink-600'
               : '-translate-x-1/2 -translate-y-1/2'
           }`}
-          style={{ left: point.x, top: point.y }}
+          style={{ left: targetCssX, top: targetCssY }}
         >
           <svg width="72" height="72" viewBox="0 0 72 72">
             <circle
@@ -151,7 +220,7 @@ export function CalibrationApp() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="text-2xl font-bold">
-                Median Error: {result.medianErrorPx.toFixed(1)} px
+                Median Error: {formatErrorPx(result.medianErrorPx)}
               </h2>
               <p className="mt-1 text-sm" style={{ color: tokens.palette.muted }}>
                 Model: {result.modelKind} • Rating: {result.rating.toUpperCase()}
@@ -192,7 +261,7 @@ export function CalibrationApp() {
                       {region.region}
                     </div>
                     <div className="mt-1 text-lg font-bold">
-                      {region.medianErrorPx.toFixed(1)} px
+                      {formatErrorPx(region.medianErrorPx)}
                     </div>
                     <div className="text-xs font-semibold uppercase" style={{ color: badgeColor }}>
                       {region.rating}
